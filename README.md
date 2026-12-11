@@ -3,7 +3,9 @@
 > Hardware emulation reference: Before implementing any Atari 800 XL PAL/NTSC hardware emulation, use the [AHRM](/AHRM/index.md) as reference.
 
 <img src="jsA8E/a8e.webp" alt="A8E Logo" width="800">
+
 [OPEN HERE](/jsA8E/index.html)
+
 Atari 800 XL emulator with two implementations in this repository:
 
 - `A8E/`: native C/SDL emulator
