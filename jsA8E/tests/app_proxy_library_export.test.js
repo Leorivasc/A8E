@@ -88,6 +88,7 @@ async function main() {
           message.cmd === "diskLibraryApplyTombstones" ||
           message.cmd === "diskLibraryDropTombstones" ||
           message.cmd === "diskLibraryApplyMetadata" ||
+          message.cmd === "diskLibraryImport" ||
           message.cmd === "diskLibraryCancel") {
         setTimeout(() => {
           this.onmessage({
@@ -162,6 +163,10 @@ async function main() {
   assert.deepEqual((await app.diskLibrary.applyTombstones([{ id: "x" }])).payload.tombstones, [{ id: "x" }]);
   assert.deepEqual((await app.diskLibrary.dropTombstones(["x"])).payload.ids, ["x"]);
   assert.deepEqual((await app.diskLibrary.applyMetadata({ entries: [] })).payload.metadata, { entries: [] });
+
+  // Synchronization options must cross the worker boundary.
+  const imported = await app.diskLibrary.importPackage(new ArrayBuffer(1), { keepCopies: true });
+  assert.equal(imported.payload.keepCopies, true);
 
   const progress = [];
   let cancelRequested = false;

@@ -251,6 +251,8 @@ change marks it *Update* (both yellow LED); a successful sync clears both.
 ├── .a8e-remote.json   {format:"a8e-remote", protocol:1, kind, repoId}
 ├── workspace.a8e      workspace scope: existing ZIP package (mounted disks + folder ancestry)
 ├── library.json       whole-library scope: schema-v1 manifest (+ optional "tombstones")
+├── library.bak.json   the manifest replaced by the last publish
+├── library.<date>.bak.json  the manifest replaced by the first publish of that day
 └── blobs/
     └── <sha256>.<atr|xex>   immutable, content-addressed payloads
 ```
@@ -564,6 +566,31 @@ without activity" (on by default, saved as `auto`, applied on the next
   every 2 s (any pressed button or an axis beyond 0.5) because gamepads raise no
   DOM events. In whole-library scope mounts are untouched, and a fast-forward of
   a mounted disk keeps its drive.
+
+### Protection of the manifest
+
+`library.json` is the only index of the blobs, so it is guarded four ways (the
+portable write-up, for other projects too, is
+[REMOTE_LIBRARY_SAFETY.md](REMOTE_LIBRARY_SAFETY.md)):
+
+- Manifests and exports wait until the local library is loaded and its mounts
+  restored, and fail if it could not be read.
+- A local library with no entries and no tombstones never publishes over a
+  remote one; it downloads and merges it. Deleting everything on purpose leaves
+  tombstones and still propagates.
+- Before a publish replaces `library.json`, it is copied to `library.bak.json`
+  and, once per UTC day, to `library.<YYYY-MM-DD>.bak.json`. A manifest without
+  entries is never copied.
+- A publish may only drop an entry that has a tombstone or a redundant copy
+  (same content and history, folder and name, or the automatic conflict copy).
+  Otherwise the remote is merged again, which restores it; if it is still
+  missing, sync fails and writes nothing. For the same reason synchronization no
+  longer deduplicates copies that differ in name, folder or history.
+
+**Restore:** with the browsers disconnected, copy the wanted backup over
+`library.json` (in Nextcloud: download it and upload it as `library.json`), then
+connect. Daily copies are not pruned; delete old ones by hand. Do not run the
+remote cleanup before restoring: it does not look at the backups.
 
 ### Remote cleanup (blob garbage collection)
 

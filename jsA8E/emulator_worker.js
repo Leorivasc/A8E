@@ -1153,7 +1153,8 @@
         let result;
         try {
           result = await library.importPackage(
-            data.buffer || new ArrayBuffer(0), libraryOperationOptions(data));
+            data.buffer || new ArrayBuffer(0),
+            Object.assign({ keepCopies: !!data.keepCopies }, libraryOperationOptions(data)));
         } finally {
           finishLibraryOperation(data);
         }

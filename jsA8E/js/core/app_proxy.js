@@ -1319,7 +1319,7 @@
       const buffer = toArrayBuffer(data);
       return runLibraryOperation(
         "diskLibraryImport",
-        { buffer: buffer },
+        { buffer: buffer, keepCopies: !!(options && options.keepCopies) },
         [buffer],
         options && typeof options === "object" ? options : {},
         REQUEST_TIMEOUT_MS.diskLibraryImport,

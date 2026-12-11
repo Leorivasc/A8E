@@ -1,5 +1,29 @@
 # NOTES.md
 
+- 2026-12-10 (jsA8E: remote library overwritten with an empty one): `library.json`
+  was replaced by an empty manifest. Cause: `getManifest()` and the exports did
+  not wait for the IndexedDB load, so an automatic reconnection ("remember
+  password") could sync before it; a browser that had already synced then
+  published the empty library with a valid `If-Match`. A failed load looked the
+  same. Fix: `disk_library.js` exports and manifests wait for the load and the
+  mount restore, and reject when the load failed; in `remote_library.js` a library
+  with no entries and no tombstones downloads and merges instead of publishing.
+  Backups: the replaced manifest goes to `library.bak.json` and to a per-day
+  `library.<date>.bak.json` (never overwritten, never from an empty manifest), and
+  remote cleanup does nothing on an emptied manifest. New
+  `tests/remote_library_safety.test.js`; `test:automation` and lint pass. Not
+  checked: a real browser against Nextcloud. Open: daily copies are not pruned;
+  cleanup can delete blobs that only a backup references; workspace scope has no
+  backup of `workspace.a8e`. Portable guide for other projects:
+  `implementation/REMOTE_LIBRARY_SAFETY.md`.
+  Follow-up (2026-12-11): an entry may only leave `library.json` with a tombstone
+  or a redundant copy (`isRedundantCopy`), else the remote is merged again and,
+  if still missing, nothing is published. This exposed that importing during sync
+  deduplicated by content alone, so a second copy of a disk (other name or folder)
+  was dropped from the index; sync now imports with `keepCopies`, forwarded
+  through the worker. Manual package import is unchanged. `test:automation` and
+  lint pass; not checked in a real browser.
+
 - 2026-11-13 (jsA8E: raw view removed, printer on MCP, disk on the SIO contract):
   (1) The temporary raw frame view is gone (`frame` event, `toRaw`, the raw
   button); the Atari Writer / Last Word tests that it was kept for passed. (2) New
