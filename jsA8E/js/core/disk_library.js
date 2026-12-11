@@ -118,6 +118,9 @@
       const tombstones = new Map();
       let db = null;
       let ready = false;
+      let loading = null;
+      let loadFailed = false;
+      let restoring = Promise.resolve();
       let mountsRestored = false;
       let libraryVersion = 1;
 
@@ -465,7 +468,21 @@
       }
 
       function init() {
-        if (ready) return Promise.resolve();
+        if (!loading) loading = load();
+        return loading;
+      }
+
+      // Exports and manifests must never describe a library that is still
+      // loading (or restoring its mounts), or that could not be read: remote
+      // synchronization would publish it as an empty one.
+      function whenLoaded() {
+        return init().then(function () {
+          if (loadFailed) throw new Error("The disk library could not be loaded");
+          return restoring;
+        });
+      }
+
+      function load() {
         if (!self.indexedDB) {
           ready = true;
           emitChange();
@@ -476,6 +493,7 @@
           try {
             request = self.indexedDB.open(DB_NAME, DB_VERSION);
           } catch (err) {
+            loadFailed = true;
             ready = true;
             console.error("Disk library IndexedDB init failed:", err);
             emitChange();
@@ -503,6 +521,7 @@
             try {
               tx = db.transaction([STORE_NAME, TRASH_STORE_NAME, FOLDER_STORE_NAME], "readonly");
             } catch {
+              loadFailed = true;
               ready = true;
               emitChange();
               resolve();
@@ -547,6 +566,7 @@
               try {
                 metadataTx = db.transaction(META_STORE_NAME, "readonly");
               } catch {
+                loadFailed = true;
                 ready = true;
                 emitChange();
                 resolve();
@@ -571,6 +591,7 @@
                 persistFolder(folders.get(ROOT_FOLDER_ID)).catch(function () {});
               };
               metadata.onerror = function () {
+                loadFailed = true;
                 ready = true;
                 emitChange();
                 resolve();
@@ -592,6 +613,7 @@
               finishLibraryLoad();
             };
             function failLibraryLoad() {
+              loadFailed = true;
               ready = true;
               emitChange();
               resolve();
@@ -601,6 +623,7 @@
             getAllTrash.onerror = failLibraryLoad;
           };
           request.onerror = function () {
+            loadFailed = true;
             ready = true;
             console.error("Disk library IndexedDB init failed:", request.error);
             emitChange();
@@ -1476,6 +1499,12 @@
       }
 
       function exportPackage(options) {
+        return whenLoaded().then(function () {
+          return buildPackage(options);
+        });
+      }
+
+      function buildPackage(options) {
         const packageApi = getPackageApi();
         if (!packageApi) return Promise.reject(new Error("A8E library package support is unavailable"));
         const config = options && typeof options === "object" ? options : {};
@@ -1627,9 +1656,13 @@
       function getManifest() {
         const packageApi = getPackageApi();
         if (!packageApi) return Promise.reject(new Error("A8E library package support is unavailable"));
-        let pending = Promise.resolve();
-        entries.forEach(function (entry) {
-          pending = pending.then(function () { return flushEntry(entry); });
+        let pending = whenLoaded();
+        pending = pending.then(function () {
+          let flushing = Promise.resolve();
+          entries.forEach(function (entry) {
+            flushing = flushing.then(function () { return flushEntry(entry); });
+          });
+          return flushing;
         });
         return pending.then(function () {
           const records = [];
@@ -1935,10 +1968,12 @@
             });
           }
         });
-        return pending.then(function () {
+        const restored = pending.then(function () {
           mountsRestored = true;
           emitChange();
         });
+        restoring = restored.catch(function () {}); // the caller reports failures
+        return restored;
       }
 
       return {

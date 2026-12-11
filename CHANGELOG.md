@@ -47,6 +47,8 @@ All notable changes to this project will be documented in this file.
   lacks VBXE.
 
 ### Fixed
+- jsA8E remote sync: `library.json` could be replaced by an empty manifest when a browser synchronized before its local library had loaded. Sync now waits for the load, a blank library downloads instead of publishing, and every replaced manifest is backed up to `library.bak.json` and a daily copy.
+- jsA8E remote sync: a copy of a disk in another folder or under another name was skipped by other browsers and then removed from the remote library. Copies are now kept, and no entry can leave `library.json` unless it was deleted.
 - jsA8E remote sync: a new browser no longer fails with "The remote is missing blobs/<hash>.atr" for an XEX disk that another browser had converted. A blob is now found by its hash under either type (`.atr` or `.xex`), still verified by SHA-256, which also repairs remotes already in that state.
 - jsA8E: ADC and SBC in decimal mode no longer take an extra cycle. That is 65C02 behavior (AHRM 3.2, 3.6); the NMOS 6502 of the Atari 800XL takes the base cycles. The 6502 MIPS Benchmark 1.3 reported "Integer arithmetic" at 0.240 (86%) instead of 0.261 (94%) as on real hardware, Altirra and the native A8E. Decimal loops ran about 9% slower.
 - jsA8E VBXE: MEMAC A windows above $D800 (for example $E000 with the OS ROM
