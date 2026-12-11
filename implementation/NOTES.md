@@ -4205,7 +4205,7 @@ Simple implementation notes for this repository.
 - 2026-09-10: `A8E/6502.c`: matched the validated jsA8E NMI dispatch fix. Native A8E now accepts one pending NMI edge while an earlier NMI handler is active, instead of dropping it behind the software active-handler guard. The single pending flag is retained to avoid queueing unbounded interrupts.
 - 2026-09-11: `A8E/Pokey.c`: synchronized disk READ responses with jsA8E by delivering the command ACK separately from the Complete/data/checksum phase. The pending phase is queued when the ACK is consumed, matching AHRM SIO framing without changing write, status, format, or poll commands.
 
-Reference: follow `AGENTS.md`.
+Reference: follow `CLAUDE.md`.
 Process rule: review this file before planning any improvement, and update it after each code improvement.
 
 Maintenance rule: temporary diagnostics and single-purpose test routines must be removed after the related bug is confirmed, unless they are generalized into reusable regression tests. Avoid accumulating one-off test hooks in the emulator.
