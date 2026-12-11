@@ -291,9 +291,7 @@ another disk side; the library status only confirms the mount action. Use
 **Full Reset** when you want to boot from the image currently mounted in D1.
 See the [browser README](jsA8E/README.md) for more details.
 
-For an online demo of the jsA8E version, visit https://jsa8e.anides.de/
-
-The latest unreleased development version is available at https://dev.jsa8e.anides.de/
+For an online demo of the jsA8E version, visit https://leorivasc.github.io/A8E/jsA8E/
 
 ## Automation
 
