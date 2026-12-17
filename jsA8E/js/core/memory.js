@@ -797,7 +797,7 @@
     initialPortB,
   ) {
     if (typeof initAddr !== "number" || initAddr <= 0 || initAddr > 0xffff)
-      return null;
+      {return null;}
     if (!loadedRam || !loadedMask) return null;
 
     const unknown = -1;
@@ -820,7 +820,7 @@
 
     function readAccumulator(address) {
       if ((address & 0xffff) === XEX_PORTB_ADDRESS)
-        return sanitizePortB(initialPortB | 0);
+        {return sanitizePortB(initialPortB | 0);}
       return unknown;
     }
 
@@ -832,10 +832,6 @@
     }
 
     function immediate() {
-      return readByte(pc + 1);
-    }
-
-    function zeroPageAddress() {
       return readByte(pc + 1);
     }
 
@@ -1243,13 +1239,31 @@
       const getTurbo = opts.getTurbo;
       const pokeyAudioResetState = opts.pokeyAudioResetState;
       const pokeyAudioSetTurbo = opts.pokeyAudioSetTurbo;
+      const createVbxeState =
+        typeof opts.createVbxeState === "function" ? opts.createVbxeState : null;
+      const cloneVbxeState =
+        typeof opts.cloneVbxeState === "function" ? opts.cloneVbxeState : null;
+      const restoreVbxeState =
+        typeof opts.restoreVbxeState === "function" ? opts.restoreVbxeState : null;
       const diskMediaChangeObserver =
         typeof opts.onDiskMediaChanged === "function"
           ? opts.onDiskMediaChanged
           : null;
       const diskActivityObserver =
         typeof opts.onDiskActivity === "function" ? opts.onDiskActivity : null;
+      const sioDeviceSettings =
+        opts.sioDeviceSettings && typeof opts.sioDeviceSettings === "object"
+          ? opts.sioDeviceSettings
+          : {};
+      const sioDeviceEventObserver =
+        typeof opts.onSioDeviceEvent === "function" ? opts.onSioDeviceEvent : null;
       let memoryWriteHook = null;
+
+      function attachVbxeState(io) {
+        if (io && createVbxeState) io.vbxe = createVbxeState();
+        if (io) io.vbxeMapSync = syncVbxeWindows;
+        return io;
+      }
       machine.memoryExpansion = createMemoryExpansionState(
         opts && opts.memoryExpansion !== undefined ? opts.memoryExpansion : "none",
       );
@@ -1356,6 +1370,8 @@
         io.memoryExpansion = machine.memoryExpansion;
         io.diskMediaChangeObserver = diskMediaChangeObserver;
         io.diskActivityObserver = diskActivityObserver;
+        io.sioDeviceEventObserver = sioDeviceEventObserver;
+        io.sioDeviceSettings = sioDeviceSettings;
       }
 
       function getMemoryExpansionState() {
@@ -1517,9 +1533,44 @@
         }
       }
 
+      // The VBXE module loads after this one, so resolve it on first use. ANTIC
+      // calls the reader for every DMA byte; repeated `window` property
+      // lookups were the dominant cost of running with VBXE enabled.
+      let vbxeApi = null;
+      function getVbxeApi() {
+        if (vbxeApi === null) vbxeApi = window.A8EVbxe || null;
+        return vbxeApi;
+      }
+
       function readExpansionMemoryByte(ctx, address, isAnticRead) {
         const addr = address & 0xffff;
         const mem = getMemoryExpansionState();
+        const vbxe = ctx.ioData && ctx.ioData.vbxe;
+        const api = vbxe && vbxe.enabled ? getVbxeApi() : null;
+        const vbxeLocalAddress =
+          isAnticRead && api && api.memacAddress
+            ? api.memacAddress(vbxe, addr, true)
+            : -1;
+        const vbxeRamboAddress =
+          api && api.ramboAddress
+            ? api.ramboAddress(vbxe, addr, ctx.sram[IO_PORTB]) : -1;
+        if (vbxeRamboAddress >= 0) {
+          if (typeof api.noteMemacAccess === "function")
+            {api.noteMemacAccess(vbxe,
+              isAnticRead ? "antic-read" : "cpu-read",
+              ctx.cycleCounter, ctx.ioData.displayListFetchCycle);}
+          return vbxe.vram[vbxeRamboAddress] & 0xff;
+        }
+        const u1mbWindowOwnsAddress =
+          mem.ultimate1mb && addr >= 0x4000 && addr < 0x8000 &&
+          (mem.sharedWindow ? mem.cpuWindowEnabled : mem.anticWindowEnabled);
+        if (vbxeLocalAddress >= 0 && !u1mbWindowOwnsAddress) {
+          if (typeof api.noteMemacAccess === "function")
+            {api.noteMemacAccess(vbxe,
+              isAnticRead ? "antic-read" : "cpu-read",
+              ctx.cycleCounter, ctx.ioData.displayListFetchCycle);}
+          return vbxe.vram[vbxeLocalAddress] & 0xff;
+        }
         if (!mem.enabled || addr < 0x4000 || addr > 0x7fff) {
           return ctx.ram[addr] & 0xff;
         }
@@ -1824,6 +1875,13 @@
         syncMemoryExpansionWindow(ctx, portB, portB);
       }
 
+      // MEMAC register writes only move the VBXE windows. Rebuilding the whole
+      // map here would reload RAM hidden under ROM from sram, which is stale
+      // while that RAM is visible, and discard bytes the CPU just wrote there.
+      function syncVbxeWindows() {
+        installIoHandlers(machine.ctx, ioAccess, true);
+      }
+
       function applyResetOverrides(options) {
         if (!options || typeof options !== "object") return;
         if (options.memoryExpansion !== undefined && options.memoryExpansion !== null) {
@@ -1853,7 +1911,7 @@
         machine.ctx.nmiPending = 0;
         machine.ctx.nmiActive = 0;
         machine.ctx.irqPending = 0;
-        machine.ctx.ioData = makeIoData(video);
+        machine.ctx.ioData = attachVbxeState(makeIoData(video));
         machine.ctx.ioData.optionOnStart = !!getOptionOnStart();
         machine.ctx.ioData.sioTurbo = !!getSioTurbo();
         machine.ctx.ioData.piaSetControlLine = piaSetControlLine;
@@ -2240,12 +2298,13 @@
           optionOnStart: !!io.optionOnStart,
           sioTurbo: !!io.sioTurbo,
           memoryExpansion: cloneMemoryExpansionState(io.memoryExpansion),
+          vbxe: cloneVbxeState && io.vbxe ? cloneVbxeState(io.vbxe) : null,
         };
       }
 
       function createIoDataFromSnapshot(snapshot) {
         const state = snapshot && typeof snapshot === "object" ? snapshot : {};
-        const io = makeIoData(video);
+        const io = attachVbxeState(makeIoData(video));
         if (state.video && typeof state.video === "object") {
           io.video.currentDisplayLine = state.video.currentDisplayLine | 0;
         }
@@ -2262,19 +2321,19 @@
         io.timer2Cycle = state.timer2Cycle;
         io.timer4Cycle = state.timer4Cycle;
         if (state.pokeyTimerResetCycle !== undefined)
-          io.pokeyTimerResetCycle = state.pokeyTimerResetCycle;
+          {io.pokeyTimerResetCycle = state.pokeyTimerResetCycle;}
         if (state.pokeySlowClockOriginCycle !== undefined)
-          io.pokeySlowClockOriginCycle = state.pokeySlowClockOriginCycle;
+          {io.pokeySlowClockOriginCycle = state.pokeySlowClockOriginCycle;}
         if (state.serialOutputClockHigh !== undefined)
-          io.serialOutputClockHigh = !!state.serialOutputClockHigh;
+          {io.serialOutputClockHigh = !!state.serialOutputClockHigh;}
         if (state.serialOutputBytePending !== undefined)
-          io.serialOutputBytePending = !!state.serialOutputBytePending;
+          {io.serialOutputBytePending = !!state.serialOutputBytePending;}
         if (state.serialOutputShiftActive !== undefined)
-          io.serialOutputShiftActive = !!state.serialOutputShiftActive;
+          {io.serialOutputShiftActive = !!state.serialOutputShiftActive;}
         if (state.serialOutputRegisterValue !== undefined)
-          io.serialOutputRegisterValue = state.serialOutputRegisterValue & 0xff;
+          {io.serialOutputRegisterValue = state.serialOutputRegisterValue & 0xff;}
         if (state.serialOutputShiftValue !== undefined)
-          io.serialOutputShiftValue = state.serialOutputShiftValue & 0xff;
+          {io.serialOutputShiftValue = state.serialOutputShiftValue & 0xff;}
         io.valuePortA = state.valuePortA | 0;
         io.valuePortB = state.valuePortB | 0;
         io.outputPortB =
@@ -2283,11 +2342,11 @@
         io.sioOutIndex = state.sioOutIndex | 0;
         io.sioOutPhase = state.sioOutPhase | 0;
         if (state.sioCommandLineControlled !== undefined)
-          io.sioCommandLineControlled = !!state.sioCommandLineControlled;
+          {io.sioCommandLineControlled = !!state.sioCommandLineControlled;}
         if (state.sioCommandLineAsserted !== undefined)
-          io.sioCommandLineAsserted = !!state.sioCommandLineAsserted;
+          {io.sioCommandLineAsserted = !!state.sioCommandLineAsserted;}
         if (state.sioCommandFrameReady !== undefined)
-          io.sioCommandFrameReady = !!state.sioCommandFrameReady;
+          {io.sioCommandFrameReady = !!state.sioCommandFrameReady;}
         io.sioDataIndex = state.sioDataIndex | 0;
         io.sioPendingDevice = state.sioPendingDevice | 0;
         io.sioPendingCmd = state.sioPendingCmd | 0;
@@ -2399,6 +2458,10 @@
         io.optionOnStart = !!state.optionOnStart;
         io.sioTurbo = !!state.sioTurbo;
         io.memoryExpansion = cloneMemoryExpansionState(state.memoryExpansion);
+        if (state.vbxe && restoreVbxeState) {
+          io.vbxe = restoreVbxeState(state.vbxe);
+        }
+        io.vbxeMapSync = syncVbxeWindows;
         return io;
       }
 
@@ -2521,6 +2584,7 @@
         writeMemory: writeMemory,
         writeRange: writeRange,
         setMemoryWriteHook: setMemoryWriteHook,
+        syncVbxeWindows: syncVbxeWindows,
         getBankState: getBankState,
         exportSnapshotState: exportSnapshotState,
         importSnapshotState: importSnapshotState,

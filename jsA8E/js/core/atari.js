@@ -24,6 +24,16 @@
   const hwApi =
     window.A8EHw && window.A8EHw.createApi ? window.A8EHw.createApi() : null;
   if (!hwApi) throw new Error("A8EHw is not loaded");
+  const vbxeApi = window.A8EVbxe || {
+    normalizeConfig: function () { return { enabled: false, profile: "off", page: 0xd640 }; },
+    createState: function () { return { enabled: false, profile: "off", page: 0xd640 }; },
+    cloneState: function (state) { return Object.assign({}, state); },
+    restoreState: function (state) { return Object.assign({}, state || {}); },
+    access: function () { return null; },
+    softReset: function () {},
+    verticalSync: function () {},
+    advanceBlitter: function () {},
+  };
 
   const PIXELS_PER_LINE = hwApi.PIXELS_PER_LINE;
   const LINES_PER_SCREEN_PAL = hwApi.LINES_PER_SCREEN_PAL;
@@ -255,6 +265,8 @@
           CYCLES_PER_FRAME: CYCLES_PER_FRAME,
           CYCLE_NEVER: CYCLE_NEVER,
           IO_INIT_VALUES: IO_INIT_VALUES,
+          vbxeMemacAddress: vbxeApi.memacAddress,
+          vbxeRamboAddress: vbxeApi.ramboAddress,
         })
       : null;
   if (!stateApi) throw new Error("A8EState is not loaded");
@@ -351,7 +363,6 @@
   const pokeySerialOutputClockTimerExpired =
     pokeyAudioApi.serialOutputClockTimerExpired;
   const pokeyTraceEvent = pokeyAudioApi.traceEvent;
-  const pokeyRestartTimers = pokeyAudioApi.restartTimers;
   const pokeyEnterInitialization = pokeyAudioApi.enterInitialization;
   const pokeyApplyTimerReset = pokeyAudioApi.applyTimerReset;
   const pokeyArmInactiveTimers = pokeyAudioApi.armInactiveTimers;
@@ -413,11 +424,6 @@
           IO_HPOSP3_M3PF: IO_HPOSP3_M3PF,
           IO_HSCROL: IO_HSCROL,
           IO_IRQEN_IRQST: IO_IRQEN_IRQST,
-          IRQ_TIMER_1: IRQ_TIMER_1,
-          IRQ_TIMER_2: IRQ_TIMER_2,
-          IRQ_TIMER_4: IRQ_TIMER_4,
-          IRQ_SERIAL_OUTPUT_TRANSMISSION_DONE:
-            IRQ_SERIAL_OUTPUT_TRANSMISSION_DONE,
           IO_NMIEN: IO_NMIEN,
           IO_NMIRES_NMIST: IO_NMIRES_NMIST,
           IO_PACTL: IO_PACTL,
@@ -448,7 +454,6 @@
           pokeyTraceEvent: pokeyTraceEvent,
           pokeyPotPrepareSkctlWrite: pokeyPotPrepareSkctlWrite,
           pokeyPotStartScan: pokeyPotStartScan,
-          pokeyRestartTimers: pokeyRestartTimers,
           pokeyEnterInitialization: pokeyEnterInitialization,
           pokeyArmInactiveTimers: pokeyArmInactiveTimers,
           pokeySyncLfsr17: pokeySyncLfsr17,
@@ -458,10 +463,19 @@
           pokeySerialInputReady: pokeySerialInputReady,
           pokeySerinRead: pokeySerinRead,
           pokeySioCommandLineChanged: pokeySioCommandLineChanged,
+          vbxeAccess: vbxeApi.access,
+          vbxeSoftReset: vbxeApi.softReset,
+          vbxeStartBlitterMidLine: vbxeApi.startBlitterMidLine,
+          vbxeMemacAddress: vbxeApi.memacAddress,
+          vbxeRamboAddress: vbxeApi.ramboAddress,
+          vbxeNoteMemacAccess: vbxeApi.noteMemacAccess,
           pokeyPotUpdate: pokeyPotUpdate,
           pokeyPotReadValue: pokeyPotReadValue,
           recordPmgRegisterWrite: function (ctx, address, value) {
             return gtiaApi.recordPmgRegisterWrite(ctx, address, value);
+          },
+          recordGtiaRegisterWrite: function (ctx, address, value) {
+            return gtiaApi.recordGtiaRegisterWrite(ctx, address, value);
           },
         })
       : null;
@@ -472,6 +486,10 @@
       ? window.A8EGtia.createApi({
           PIXELS_PER_LINE: PIXELS_PER_LINE,
           CYCLES_PER_LINE: CYCLES_PER_LINE,
+          IO_COLPF0: IO_COLPF0,
+          IO_COLPF1: IO_COLPF1,
+          IO_COLPF2: IO_COLPF2,
+          IO_COLBK: IO_COLBK,
           IO_COLPF3: IO_COLPF3,
           IO_COLPM0_TRIG2: IO_COLPM0_TRIG2,
           IO_COLPM1_TRIG3: IO_COLPM1_TRIG3,
@@ -566,6 +584,10 @@
             IO_GRAFP0_P1PL, IO_GRAFP1_P2PL, IO_GRAFP2_P3PL, IO_GRAFP3_TRIG0,
             IO_GRAFM_TRIG1,
           ],
+          GTIA_SPAN_REGISTER_ADDRESSES: [
+            IO_COLPM0_TRIG2, IO_COLPM1_TRIG3, IO_COLPM2_PAL, IO_COLPM3,
+            IO_COLPF0, IO_COLPF1, IO_COLPF2, IO_COLPF3, IO_COLBK, IO_PRIOR,
+          ],
           ANTIC_MODE_INFO: ANTIC_MODE_INFO,
           drawPlayerMissilesClock: drawPlayerMissilesClock,
           fetchPmgDmaCycle: gtiaApi.fetchPmgDmaCycle,
@@ -578,6 +600,15 @@
           pokeyApplyTimerReset: pokeyApplyTimerReset,
           pokeyTraceEvent: pokeyTraceEvent,
           cycleTimedEventUpdate: cycleTimedEventUpdate,
+          vbxeVerticalSync: vbxeApi.verticalSync,
+          vbxeAdvanceBlitter: vbxeApi.advanceBlitter,
+          vbxeScheduleBlitterIrq: vbxeApi.scheduleBlitterIrq,
+          vbxeRaiseScheduledBlitterIrq: vbxeApi.raiseScheduledBlitterIrq,
+          vbxeLocalBusBudget: vbxeApi.localBusBudget,
+          vbxeNextXdlLine: vbxeApi.nextXdlLine,
+          vbxeRenderXdlLine: vbxeApi.renderXdlLine,
+          vbxeApplyPlayfieldAttributes: vbxeApi.applyPlayfieldAttributes,
+          vbxeApplyGtiaSpans: vbxeApi.applyGtiaSpans,
           PRIO_BKG: PRIO_BKG,
           PRIO_PF0: PRIO_PF0,
           PRIO_PF1: PRIO_PF1,
@@ -638,12 +669,14 @@
     const skipRendering = !!opts.skipRendering;
     let optionOnStart = !!opts.optionOnStart;
     let memoryExpansion = normalizeMemoryExpansion(opts.memoryExpansion) || "130xe-128k";
+    let vbxeConfig = vbxeApi.normalizeConfig(opts.vbxe);
     let keyboardMappingMode =
       opts.keyboardMappingMode === "original" ? "original" : "translated";
     if (setKeysKeyboardMappingMode)
       {setKeysKeyboardMappingMode(keyboardMappingMode);}
 
     const video = makeVideo();
+    video.crtEnabled = opts.crtEnabled !== false;
     let renderer = null;
     let imageData = null;
     if (gl && window.A8EGlRenderer && window.A8EGlRenderer.create) {
@@ -670,6 +703,7 @@
           ctx2d.putImageData(imageData, 0, 0);
         },
         dispose: function () {},
+        setCrtEnabled: function (value) { video.crtEnabled = !!value; },
         backend: "2d",
       };
     }
@@ -728,6 +762,41 @@
     // SIO activity can cross the worker boundary without touching SIO timing.
     if (opts && typeof opts.onDiskActivity === "function") {
       onDiskActivity(opts.onDiskActivity);
+    }
+
+    // Events from SIO peripherals (the printer's page lines). Same fan-out as
+    // the disk activity observers: outside the SIO response path.
+    const sioDeviceEventListeners = new Set();
+
+    function notifySioDeviceEvent(message) {
+      sioDeviceEventListeners.forEach(function (listener) {
+        try {
+          listener(message || null);
+        } catch {
+          // Observers must never affect emulated behavior.
+        }
+      });
+    }
+
+    // Settings the SIO peripherals read live (shared with the machine's I/O
+    // state, so they survive resets).
+    const sioDeviceSettings = { printerModel: "1025" };
+
+    function setPrinterModel(model) {
+      sioDeviceSettings.printerModel =
+        model === "820" || model === "1029" ? model : "1025";
+    }
+
+    function onSioDeviceEvent(listener) {
+      if (typeof listener !== "function") return function () {};
+      sioDeviceEventListeners.add(listener);
+      return function () {
+        sioDeviceEventListeners.delete(listener);
+      };
+    }
+
+    if (opts && typeof opts.onSioDeviceEvent === "function") {
+      onSioDeviceEvent(opts.onSioDeviceEvent);
     }
 
     function onDiskMediaChanged(imageIndex, deviceSlot) {
@@ -874,7 +943,14 @@
       pokeyAudioSetTurbo: pokeyAudioSetTurbo,
       onDiskMediaChanged: onDiskMediaChanged,
       onDiskActivity: notifyDiskActivity,
+      onSioDeviceEvent: notifySioDeviceEvent,
+      sioDeviceSettings: sioDeviceSettings,
       memoryExpansion: memoryExpansion,
+      createVbxeState: function () {
+        return vbxeApi.createState(vbxeConfig, video.paletteRgb);
+      },
+      cloneVbxeState: vbxeApi.cloneState,
+      restoreVbxeState: vbxeApi.restoreState,
     });
     const memoryHardReset = memoryRuntime.hardReset;
     const memoryPowerCycle = memoryRuntime.powerCycle;
@@ -1026,8 +1102,15 @@
       memoryHardReset(options || null);
       video.pixels.fill(0);
       video.priority.fill(0);
+      if (video.vbxeCollisionPriority) video.vbxeCollisionPriority.fill(0);
+      if (video.anticSourceBits) video.anticSourceBits.fill(0xff);
+      if (video.anticSourceLores) video.anticSourceLores.fill(0xff);
+      if (video.vbxeRgb) video.vbxeRgb.fill(0);
       if (video.presentPixels) video.presentPixels.fill(0);
       if (video.presentPriority) video.presentPriority.fill(0);
+      if (video.presentVbxeRgb) video.presentVbxeRgb.fill(0);
+      if (video.vbxeHiresRgb) video.vbxeHiresRgb.fill(0);
+      if (video.presentVbxeHiresRgb) video.presentVbxeHiresRgb.fill(0);
       debugRuntime.resetExecutionState();
       if (hDevice) {
         hDevice.resetChannels();
@@ -1067,6 +1150,8 @@
     const syncAudioTurboMode = audioRuntime.syncAudioTurboMode;
 
     machine.ctx.ioData = makeIoData(video);
+    machine.ctx.ioData.vbxe = vbxeApi.createState(vbxeConfig, video.paletteRgb);
+    machine.ctx.ioData.vbxeMapSync = memoryRuntime.syncVbxeWindows;
     machine.ctx.ioData.optionOnStart = optionOnStart;
     machine.ctx.ioData.sioTurbo = sioTurbo;
     machine.ctx.ioData.piaSetControlLine = ioApi.piaSetControlLine;
@@ -1100,6 +1185,13 @@
       }
       if (video.presentPriority && video.presentPriority !== video.priority) {
         video.presentPriority.set(video.priority);
+      }
+      if (video.presentVbxeRgb && video.vbxeRgb && video.presentVbxeRgb !== video.vbxeRgb) {
+        video.presentVbxeRgb.set(video.vbxeRgb);
+      }
+      if (video.presentVbxeHiresRgb && video.vbxeHiresRgb &&
+          video.presentVbxeHiresRgb !== video.vbxeHiresRgb) {
+        video.presentVbxeHiresRgb.set(video.vbxeHiresRgb);
       }
     }
 
@@ -1149,6 +1241,7 @@
         sioTurbo: !!sioTurbo,
         optionOnStart: !!optionOnStart,
         memoryExpansion: memoryExpansion,
+        vbxe: Object.assign({}, vbxeConfig),
         keyboardMappingMode: keyboardMappingMode,
       };
     }
@@ -1170,6 +1263,9 @@
       }
       if (config.memoryExpansion !== undefined) {
         memoryExpansion = normalizeMemoryExpansion(config.memoryExpansion) || "130xe-128k";
+      }
+      if (config.vbxe !== undefined) {
+        vbxeConfig = vbxeApi.normalizeConfig(config.vbxe);
       }
       if (config.keyboardMappingMode !== undefined) {
         keyboardMappingMode =
@@ -1403,6 +1499,9 @@
       if (options && typeof options === "object" && options.memoryExpansion !== undefined) {
         memoryExpansion = normalizeMemoryExpansion(options.memoryExpansion) || memoryExpansion;
       }
+      if (options && typeof options === "object" && options.vbxe !== undefined) {
+        vbxeConfig = vbxeApi.normalizeConfig(options.vbxe);
+      }
       hardResetWithInputRelease(options || null);
       publishVideoFrame();
       if (!skipRendering) paint();
@@ -1415,6 +1514,9 @@
       if (options && typeof options === "object" && options.memoryExpansion !== undefined) {
         memoryExpansion = normalizeMemoryExpansion(options.memoryExpansion) || memoryExpansion;
       }
+      if (options && typeof options === "object" && options.vbxe !== undefined) {
+        vbxeConfig = vbxeApi.normalizeConfig(options.vbxe);
+      }
       pauseInternal("powercycle");
       if (releaseAllKeys) releaseAllKeys();
       machine.cycleAccum = 0;
@@ -1422,8 +1524,15 @@
       memoryPowerCycle(options || null);
       video.pixels.fill(0);
       video.priority.fill(0);
+      if (video.vbxeCollisionPriority) video.vbxeCollisionPriority.fill(0);
+      if (video.anticSourceBits) video.anticSourceBits.fill(0xff);
+      if (video.anticSourceLores) video.anticSourceLores.fill(0xff);
+      if (video.vbxeRgb) video.vbxeRgb.fill(0);
       if (video.presentPixels) video.presentPixels.fill(0);
       if (video.presentPriority) video.presentPriority.fill(0);
+      if (video.presentVbxeRgb) video.presentVbxeRgb.fill(0);
+      if (video.vbxeHiresRgb) video.vbxeHiresRgb.fill(0);
+      if (video.presentVbxeHiresRgb) video.presentVbxeHiresRgb.fill(0);
       publishVideoFrame();
       if (!skipRendering) paint();
       updateDebug("powercycle");
@@ -1504,6 +1613,7 @@
       getSioTurbo: function () { return sioTurbo; },
       getSkipRendering: function () { return skipRendering; },
       getMemoryExpansion: function () { return memoryExpansion; },
+      getVbxeConfig: function () { return Object.assign({}, vbxeConfig); },
       setCrtEnabled: function (value) {
         if (renderer.setCrtEnabled) renderer.setCrtEnabled(value);
         paint();
@@ -1549,6 +1659,9 @@
       diskLibrary: diskLibrary,
       getDiskLibrary: function () { return diskLibrary; },
       onDiskActivity: onDiskActivity,
+      onSioDeviceEvent: onSioDeviceEvent,
+      setPrinterModel: setPrinterModel,
+      getPrinterModel: function () { return sioDeviceSettings.printerModel; },
       hDevice: hDevice,
       hasOsRom: hasOsRom,
       hasBasicRom: hasBasicRom,
