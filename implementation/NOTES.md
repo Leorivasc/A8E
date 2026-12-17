@@ -26,10 +26,41 @@
     (~1.80 MHz), virtual START, physical F2, joystick PORTA/TRIG0, assembler
     to H:, HostFS list, snapshot save/restore, debugger disassembly. p5
     `draw()` cost ~9-10 ms per frame with all panels open (software render).
-  - Not yet covered: real OS/BASIC boot, disk library folders/trash/import,
-    ATR inspector, mobile layout, layout presets, Tauri file-drop bridge, and
-    a lint run (ESLint is not installed locally; `eslint.config.cjs` now
-    ignores `js/external/**` and declares p5 globals for `js/deck/**`).
+  - Second pass, same branch:
+    - The deck UI runs at 30 fps (`onReady` sets `frameRate`). The emulator
+      draws its own canvas, so this does not change emulation speed. With
+      every panel open, the cost is about 10 ms per frame at 29 fps, so p5
+      uses about half the CPU time it used at 60 fps.
+    - The DISK LIBRARY panel has three modes:
+      - FILES: folder navigation. Use `..` or a double click to open a
+        folder. NEW DIR, RENAME and DELETE (empty folders only) work on
+        folders. Move a file with CUT, then PASTE in the target folder. A
+        double click on a file mounts it. EXPORT, WORKSPACE and IMPORT use
+        the same `.a8e` packages as index.html.
+      - TRASH: RESTORE and PURGE.
+      - ATR: a read-only DOS 2.x/MyDOS directory from `A8EAtrInspector`.
+        VIEW shows ATASCII or hex, and EXTRACT downloads the file.
+    - The worker proxy library has no `renameFolder`, so RENAME is disabled
+      on that backend.
+    - `ControlPanel.activeControls()` lets a panel with modes draw and route
+      only the controls of the active mode.
+    - Layout presets EMULATION, WORK and DEVELOP are in the MACHINE panel.
+      Each preset sets the position and visibility of every panel, and the
+      choice is saved in `a8e_deck_layout_preset`.
+    - Drops are routed by the topmost visible panel under the pointer:
+      - SCREEN: mounts the file in D1: and restarts.
+      - DISK LIBRARY: adds the file to the current folder.
+      - HOSTFS: writes the file to H:.
+      - Other panels ignore drops.
+    - The Tauri bridge (`read_dropped_file`) is the same as in ui.js. It
+      uses the drop position the same way ui.js does.
+    - Headless Chrome checks passed for the library (with a synthetic DOS 2
+      ATR), the presets, `.a8e` export, and drops on each panel.
+    - ESLint 9 was run from a temporary install outside the repo. The
+      `js/deck/**` files have 0 problems. The 62 errors already in
+      `js/app` and `js/core` are unchanged.
+  - Not yet covered: real OS/BASIC boot, library search/sort, the ATR
+    editor, the mobile layout, and a Tauri drop test on a HiDPI screen.
 
 - 2026-10-23: fixed host `Shift+Arrow` cursor-key handling in jsA8E. The
   keydown records whether an arrow was mapped as an Atari cursor key or a

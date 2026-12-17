@@ -640,6 +640,90 @@
     });
   }
 
+  // Drop routing. The panels set a resolver that maps a client point to
+  // { kind: "screen" | "library" | "hostfs", folderId }.
+  let dropResolver = null;
+
+  function setDropResolver(resolver) {
+    dropResolver = resolver;
+  }
+
+  function resolveDropTarget(clientX, clientY) {
+    if (document.fullscreenElement) return { kind: "screen" };
+    return dropResolver ? dropResolver(clientX, clientY) : { kind: "screen" };
+  }
+
+  async function dropFiles(files, clientX, clientY) {
+    const target = resolveDropTarget(clientX, clientY);
+    if (!target || !files.length) return;
+    try {
+      if (target.kind === "hostfs") {
+        for (const file of files) await writeHostFile(file);
+        return;
+      }
+      const disks = files.filter(function (f) { return [".atr", ".xex", ".zip"].includes(extensionOf(f.name)); });
+      if (!disks.length) {
+        log("MEDIA", "Drop ignored: use ATR, XEX, or ZIP files", "warn");
+        return;
+      }
+      if (target.kind === "library") {
+        const library = getLibrary();
+        if (!library) return;
+        for (const file of disks) {
+          const resolved = await resolveDiskFile(file);
+          await library.addFile(resolved.name, resolved.buffer, target.folderId || "root");
+          log("LIBRARY", "Added " + resolved.name);
+        }
+        return;
+      }
+      await mountDroppedFile(disks[0]);
+    } catch (err) {
+      log("MEDIA", "Drop failed: " + errorText(err, "unknown"), "error");
+    }
+  }
+
+  // Tauri gives file paths instead of File objects; the Rust command
+  // read_dropped_file returns the bytes (same bridge as ui.js).
+  function installTauriFileDropBridge() {
+    const tauri = window.__TAURI__;
+    const core = tauri && tauri.core;
+    const webview = tauri && tauri.webview;
+    if (!core || typeof core.invoke !== "function" || !webview || typeof webview.getCurrentWebview !== "function") return;
+    let current;
+    try {
+      current = webview.getCurrentWebview();
+    } catch (err) {
+      log("SYSTEM", "Tauri drop bridge unavailable: " + errorText(err, "unknown"), "warn");
+      return;
+    }
+    if (!current || typeof current.onDragDropEvent !== "function") return;
+    Promise.resolve(current.onDragDropEvent(async function (event) {
+      const payload = event && event.payload;
+      if (!payload) return;
+      const position = payload.position || {};
+      if (payload.type === "over") {
+        const target = resolveDropTarget(Number(position.x), Number(position.y));
+        state.host.classList.toggle("dragOver", !!target && target.kind === "screen");
+        return;
+      }
+      state.host.classList.remove("dragOver");
+      if (payload.type !== "drop") return;
+      const files = [];
+      for (const path of payload.paths || []) {
+        try {
+          const bytes = await core.invoke("read_dropped_file", { path: path });
+          const name = String(path).replace(/\\/g, "/").split("/").pop() || "dropped-file";
+          files.push(new File([new Uint8Array(bytes)], name));
+        } catch (err) {
+          log("MEDIA", "Cannot read dropped file " + path + ": " + errorText(err, "unknown"), "error");
+        }
+      }
+      await dropFiles(files, Number(position.x), Number(position.y));
+    })).catch(function (err) {
+      log("SYSTEM", "Tauri drop bridge unavailable: " + errorText(err, "unknown"), "warn");
+    });
+  }
+
   function unmountDrive(slot) {
     const app = state.app;
     if (!app) return;
@@ -930,13 +1014,17 @@
     const hostFs = getHostFs();
     if (!hostFs) return;
     const files = await pickFiles("", true);
-    for (const file of files) {
-      const buffer = await Util.readFileAsArrayBuffer(file);
-      if (hostFs.writeFile(file.name, new Uint8Array(buffer))) {
-        log("HOSTFS", "Uploaded " + file.name);
-      } else {
-        log("HOSTFS", "Could not write " + file.name + " (locked or invalid name)", "error");
-      }
+    for (const file of files) await writeHostFile(file);
+  }
+
+  async function writeHostFile(file) {
+    const hostFs = getHostFs();
+    if (!hostFs) return;
+    const buffer = await Util.readFileAsArrayBuffer(file);
+    if (hostFs.writeFile(file.name, new Uint8Array(buffer))) {
+      log("HOSTFS", "Wrote " + file.name);
+    } else {
+      log("HOSTFS", "Could not write " + file.name + " (locked or invalid name)", "error");
     }
   }
 
@@ -980,14 +1068,14 @@
     return library ? library.listFiles() : [];
   }
 
-  async function addLibraryFiles() {
+  async function addLibraryFiles(folderId) {
     const library = getLibrary();
     if (!library) return;
     const files = await pickFiles(".atr,.xex", true);
     for (const file of files) {
       try {
         const buffer = await Util.readFileAsArrayBuffer(file);
-        await library.addFile(file.name, buffer, "root");
+        await library.addFile(file.name, buffer, folderId || "root");
         log("LIBRARY", "Added " + file.name);
       } catch (err) {
         log("LIBRARY", "Could not add " + file.name + ": " + errorText(err, "unknown"), "error");
@@ -996,6 +1084,10 @@
   }
 
   function libraryAction(promise, success) {
+    if (promise === null) {
+      log("LIBRARY", "Operation not supported by this library backend", "error");
+      return Promise.resolve();
+    }
     return Promise.resolve(promise).then(function () {
       refreshDriveNames();
       if (success) log("LIBRARY", success);
@@ -1030,6 +1122,117 @@
     }).catch(function (err) {
       log("LIBRARY", "Download failed: " + errorText(err, "unknown"), "error");
     });
+  }
+
+  function readLibraryBytes(info) {
+    const library = getLibrary();
+    if (!library || !info) return Promise.resolve(new Uint8Array(0));
+    return Promise.resolve(library.downloadFile(info.id)).then(function (result) {
+      if (result && result.buffer) return new Uint8Array(result.buffer);
+      return new Uint8Array(result && result.bytes ? result.bytes : 0);
+    });
+  }
+
+  // Folders and trash. The proxy library has no renameFolder, so the
+  // panel asks canRenameLibraryFolder() before it offers RENAME.
+
+  function libraryCall(method) {
+    const library = getLibrary();
+    const args = Array.prototype.slice.call(arguments, 1);
+    if (!library || typeof library[method] !== "function") return null;
+    return library[method].apply(library, args);
+  }
+
+  function listLibraryFolders(parentId) {
+    return libraryCall("listFolders", parentId || "root") || [];
+  }
+
+  function getLibraryFolderPath(id) {
+    return libraryCall("getFolderPath", id || "root") || [{ id: "root", name: "Library" }];
+  }
+
+  function getLibraryFolder(id) {
+    return libraryCall("getFolder", id || "root");
+  }
+
+  function canRenameLibraryFolder() {
+    const library = getLibrary();
+    return !!(library && typeof library.renameFolder === "function");
+  }
+
+  function createLibraryFolder(name, parentId) {
+    return libraryAction(libraryCall("createFolder", name, parentId || "root"), "Created folder " + name);
+  }
+
+  function renameLibraryFolder(folder, name) {
+    return libraryAction(libraryCall("renameFolder", folder.id, name), "Renamed folder to " + name);
+  }
+
+  function deleteLibraryFolder(folder) {
+    return libraryAction(libraryCall("deleteFolder", folder.id), "Deleted folder " + folder.name);
+  }
+
+  function moveLibraryFile(info, folderId) {
+    return libraryAction(libraryCall("moveFile", info.id, folderId || "root"), "Moved " + info.name);
+  }
+
+  function listLibraryTrash() {
+    return libraryCall("listTrash") || [];
+  }
+
+  function restoreLibraryTrash(entry) {
+    return libraryAction(libraryCall("restoreTrash", entry.id), "Restored " + entry.name);
+  }
+
+  function purgeLibraryTrash(entry) {
+    return libraryAction(libraryCall("purgeTrash", entry.id), "Purged " + entry.name);
+  }
+
+  // Package export and import use the same .a8e format as index.html.
+  function exportLibrary(workspaceOnly) {
+    const method = workspaceOnly ? "exportWorkspacePackage" : "exportPackage";
+    const fileName = workspaceOnly ? "workspace.a8e" : "library.a8e";
+    const pending = libraryCall(method, { fileName: fileName });
+    if (!pending) {
+      log("LIBRARY", "Package export unavailable", "error");
+      return Promise.resolve();
+    }
+    log("LIBRARY", "Exporting " + fileName + "...");
+    return Promise.resolve(pending).then(function (result) {
+      downloadBytes(result.bytes, result.fileName || fileName);
+      log("LIBRARY", "Exported " + (result.fileName || fileName));
+    }).catch(function (err) {
+      log("LIBRARY", "Export failed: " + errorText(err, "unknown"), "error");
+    });
+  }
+
+  // askConfirm(message) returns a promise of a boolean.
+  async function importLibrary(askConfirm) {
+    const library = getLibrary();
+    if (!library || typeof library.importPackage !== "function") {
+      log("LIBRARY", "Package import unavailable", "error");
+      return;
+    }
+    const files = await pickFiles(".a8e,.zip", false);
+    if (!files.length) return;
+    try {
+      const bytes = new Uint8Array(await Util.readFileAsArrayBuffer(files[0]));
+      const preview = await library.previewImport(new Uint8Array(bytes).buffer, {});
+      const sum = (preview && preview.summary) || {};
+      const message = "Add " + (sum.added || 0) + " entries, skip " + (sum.duplicates || 0) +
+        " duplicates, keep " + (sum.conflicts || 0) + " conflict(s). Folders " +
+        (sum.foldersAdded || 0) + ", mounts " + (sum.mounts || 0) + "." +
+        (preview && preview.warning ? " " + preview.warning : "");
+      if (!(await askConfirm(message))) {
+        log("LIBRARY", "Import canceled");
+        return;
+      }
+      const result = await library.importPackage(bytes.buffer, {});
+      log("LIBRARY", "Imported " + ((result && result.summary && result.summary.added) || 0) + " entries");
+      refreshDriveNames();
+    } catch (err) {
+      log("LIBRARY", "Import failed: " + errorText(err, "unknown"), "error");
+    }
   }
 
   // ---------------------------------------------------------------------
@@ -1102,25 +1305,22 @@
     canvas.addEventListener("webglcontextrestored", function () {
       window.location.reload();
     });
-    state.host.addEventListener("dragover", function (e) {
+    // Drops land on the deck canvas, so the target comes from the panel
+    // under the pointer (see setDropResolver), not from DOM drop zones.
+    document.addEventListener("dragover", function (e) {
       e.preventDefault();
-      state.host.classList.add("dragOver");
+      const target = resolveDropTarget(e.clientX, e.clientY);
+      state.host.classList.toggle("dragOver", !!target && target.kind === "screen");
     });
-    state.host.addEventListener("dragleave", function () {
-      state.host.classList.remove("dragOver");
+    document.addEventListener("dragleave", function (e) {
+      if (!e.relatedTarget) state.host.classList.remove("dragOver");
     });
-    state.host.addEventListener("drop", function (e) {
+    document.addEventListener("drop", function (e) {
       e.preventDefault();
       state.host.classList.remove("dragOver");
-      const file = Array.from(e.dataTransfer.files || []).find(function (f) {
-        return [".atr", ".xex", ".zip"].includes(extensionOf(f.name));
-      });
-      if (file) {
-        mountDroppedFile(file).catch(function (err) {
-          log("MEDIA", "Drop failed: " + errorText(err, "unknown"), "error");
-        });
-      }
+      dropFiles(Array.from(e.dataTransfer ? e.dataTransfer.files : []), e.clientX, e.clientY);
     });
+    installTauriFileDropBridge();
     document.addEventListener("fullscreenchange", function () {
       state.screenRect = null;
     });
@@ -1226,6 +1426,9 @@
     state: state,
     setLogSink: setLogSink,
     log: log,
+    downloadBytes: downloadBytes,
+    setDropResolver: setDropResolver,
+    dropFiles: dropFiles,
     hex16: hex16,
     app: function () { return state.app; },
     // Screen
@@ -1253,6 +1456,20 @@
     unmountLibraryFile: unmountLibraryFile,
     deleteLibraryFile: deleteLibraryFile,
     downloadLibraryFile: downloadLibraryFile,
+    readLibraryBytes: readLibraryBytes,
+    listLibraryFolders: listLibraryFolders,
+    getLibraryFolderPath: getLibraryFolderPath,
+    getLibraryFolder: getLibraryFolder,
+    canRenameLibraryFolder: canRenameLibraryFolder,
+    createLibraryFolder: createLibraryFolder,
+    renameLibraryFolder: renameLibraryFolder,
+    deleteLibraryFolder: deleteLibraryFolder,
+    moveLibraryFile: moveLibraryFile,
+    listLibraryTrash: listLibraryTrash,
+    restoreLibraryTrash: restoreLibraryTrash,
+    purgeLibraryTrash: purgeLibraryTrash,
+    exportLibrary: exportLibrary,
+    importLibrary: importLibrary,
     // HostFS
     listHostFiles: listHostFiles,
     uploadHostFiles: uploadHostFiles,

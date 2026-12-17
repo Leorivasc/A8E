@@ -156,6 +156,8 @@
       this.selectedKey = null;
       this.scroll = 0;
       this.onSelect = options.onSelect || null;
+      this.onActivate = options.onActivate || null;
+      this.lastPress = { key: null, time: 0 };
       this.getRowKey = options.getRowKey || function (row) { return row.key; };
     }
 
@@ -171,6 +173,11 @@
       const keys = this.rows.map(this.getRowKey);
       if (this.selectedKey !== null && !keys.includes(this.selectedKey)) this.selectedKey = null;
       this.scroll = Math.max(0, Math.min(this.scroll, this.maxScroll()));
+    }
+
+    clearSelection() {
+      this.selectedKey = null;
+      this.scroll = 0;
     }
 
     getSelected() {
@@ -210,7 +217,10 @@
       textAlign(LEFT, CENTER);
       fill(rgba(UI.muted));
       for (const c of cols) {
-        if (c.column.label) text(fitText(c.column.label, c.w - 4), c.x, this.y + this.rowH / 2);
+        if (!c.column.label) continue;
+        const right = c.column.align === "right";
+        textAlign(right ? RIGHT : LEFT, CENTER);
+        text(fitText(c.column.label, c.w - 4), right ? c.x + c.w - 4 : c.x, this.y + this.rowH / 2);
       }
       stroke(rgba(UI.line, 60));
       line(this.x + 4, this.y + this.rowH, this.x + this.w - 4, this.y + this.rowH);
@@ -256,8 +266,13 @@
       const index = Math.floor((my - this.y) / this.rowH) - 1;
       const row = index >= 0 ? this.rows[this.scroll + index] : null;
       if (row) {
-        this.selectedKey = this.getRowKey(row);
+        const key = this.getRowKey(row);
+        const now = Date.now();
+        const isDouble = this.lastPress.key === key && now - this.lastPress.time < 400;
+        this.selectedKey = key;
+        this.lastPress = { key: isDouble ? null : key, time: now };
         if (this.onSelect) this.onSelect(row);
+        if (isDouble && this.onActivate) this.onActivate(row);
       }
       return true;
     }

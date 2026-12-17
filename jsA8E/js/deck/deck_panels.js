@@ -14,6 +14,7 @@
   const telemetryLog = new window.TelemetryLog(400);
   let screenPanel = null;
   let assemblerPanel = null;
+  let libraryPanel = null;
 
   M.setLogSink(function (entry) {
     telemetryLog.emit(entry.source, entry.message, { level: entry.level });
@@ -89,12 +90,10 @@
       this.w = 1;
       this.h = 1;
       this.controls = [];
-      this.buttons = [];
     }
 
     add(control) {
       this.controls.push(control);
-      if (control instanceof A8EButton) this.buttons.push(control);
       if (control instanceof window.DeckTextInput || control instanceof window.DeckTextArea) {
         textControls.push(control);
       }
@@ -111,6 +110,11 @@
     }
 
     layout() {}
+
+    // Panels with several modes return only the controls of the active mode.
+    activeControls() {
+      return this.controls;
+    }
 
     getMinPanelSize() {
       return { w: 220, h: 120 };
@@ -136,13 +140,16 @@
     draw() {
       this.drawFrame();
       this.drawContent();
-      for (const control of this.controls) control.draw();
-      for (const control of this.buttons) control.drawTooltip();
+      const controls = this.activeControls();
+      for (const control of controls) control.draw();
+      for (const control of controls) {
+        if (control instanceof A8EButton) control.drawTooltip();
+      }
     }
 
     handleMousePressed(mx, my) {
       let consumed = false;
-      for (const control of this.controls) {
+      for (const control of this.activeControls()) {
         const handler = control.handleMousePressed || control.handleMouse;
         if (handler && handler.call(control, mx, my)) consumed = true;
       }
@@ -150,41 +157,41 @@
     }
 
     handleMouseDragged(mx, my) {
-      for (const control of this.controls) {
+      for (const control of this.activeControls()) {
         if (control.handleMouseDragged && control.handleMouseDragged(mx, my)) return true;
       }
       return false;
     }
 
     handleMouseReleased() {
-      for (const control of this.controls) {
+      for (const control of this.activeControls()) {
         if (control.handleMouseReleased) control.handleMouseReleased();
       }
     }
 
     handleWheel(event) {
-      for (const control of this.controls) {
+      for (const control of this.activeControls()) {
         if (control.handleWheel && control.handleWheel(event) === false) return false;
       }
       return true;
     }
 
     handleKeyPressed(pressedKey, pressedKeyCode) {
-      for (const control of this.controls) {
+      for (const control of this.activeControls()) {
         if (control.handleKeyPressed && control.handleKeyPressed(pressedKey, pressedKeyCode)) return true;
       }
       return false;
     }
 
     handleDomKeyDown(event) {
-      for (const control of this.controls) {
+      for (const control of this.activeControls()) {
         if (control.handleDomKeyDown && control.handleDomKeyDown(event)) return true;
       }
       return false;
     }
 
     handlePasteText(value) {
-      for (const control of this.controls) {
+      for (const control of this.activeControls()) {
         if (control.handlePasteText && control.handlePasteText(value)) return true;
       }
       return false;
@@ -357,6 +364,11 @@
         isActive: function () { return isPanelVisible(entry[1]); },
         onClick: function () { togglePanel(entry[1]); },
       })));
+      this.presetSelect = this.add(new window.DeckSelect(0, 0, 110, 20, [
+        { label: "EMULATION", value: "emulation" },
+        { label: "WORK", value: "work" },
+        { label: "DEVELOP", value: "development" },
+      ], storedPreset(), { onChange: applyLayoutPreset }));
     }
 
     getMinPanelSize() {
@@ -372,7 +384,7 @@
       this.ledY = this.selectY + 38;
       bottom = this.ledY + 18;
       this.launchY = bottom;
-      W.flowButtons(this.launchers, this.x, bottom + 14, this.w, 6);
+      W.flowButtons(this.launchers.concat([this.presetSelect]), this.x, bottom + 14, this.w, 6);
     }
 
     drawContent() {
@@ -459,6 +471,18 @@
   class LibraryPanel extends ControlPanel {
     constructor() {
       super();
+      this.mode = "files";
+      this.folderId = "root";
+      this.cutFile = null;
+      this.atr = null;
+      this.preview = null;
+      this.buildFilesMode();
+      this.buildTrashMode();
+      this.buildAtrMode();
+    }
+
+    // FILES mode: the current folder, its subfolders, and its files.
+    buildFilesMode() {
       this.list = this.add(new W.A8EList({
         columns: [
           { key: "name", label: "NAME", width: 5 },
@@ -466,63 +490,352 @@
           { key: "size", label: "SIZE", width: 1.6, align: "right" },
           { key: "drive", label: "DRIVE", width: 1.3 },
         ],
-        emptyText: "Library is empty. Use ADD.",
-        getRowKey: function (row) { return row.info.id; },
+        emptyText: "Folder is empty. Use ADD.",
+        getRowKey: function (row) { return row.kind + ":" + row.id; },
+        onActivate: (row) => this.activate(row),
       }));
       this.slotSelect = this.add(new window.DeckSelect(0, 0, 54, 22,
         Array.from({ length: M.DRIVE_COUNT }, function (_, i) { return { label: "D" + (i + 1) + ":", value: i }; }),
         0, {}));
-      const selected = () => {
-        const row = this.list.getSelected();
-        return row ? row.info : null;
-      };
-      const none = function () { return !selected(); };
-      this.tools = [
-        this.add(button("ADD", { w: 44, tooltip: "Add ATR/XEX files to the library", onClick: M.addLibraryFiles })),
-        this.add(button("MOUNT", {
-          w: 52,
-          isDisabled: none,
-          onClick: () => { M.mountLibraryFile(selected(), this.slotSelect.getValue() | 0); },
-        })),
+      this.nameInput = this.add(new window.DeckTextInput(0, 0, 110, 22, "", { placeholder: "FOLDER NAME", maxLength: 40 }));
+      const file = () => this.selectedOf("file");
+      const folder = () => this.selectedOf("folder");
+      const name = () => String(this.nameInput.getValue() || "").trim();
+      const noFile = function () { return !file(); };
+      this.fileTools = [
+        this.slotSelect,
+        this.add(button("ADD", { w: 40, tooltip: "Add ATR/XEX files to this folder", onClick: () => M.addLibraryFiles(this.folderId) })),
+        this.add(button("MOUNT", { w: 50, isDisabled: noFile, onClick: () => M.mountLibraryFile(file(), this.slotSelect.getValue() | 0) })),
         this.add(button("UNMOUNT", {
-          w: 62,
-          isDisabled: function () { return !selected() || selected().mountedSlot < 0; },
-          onClick: function () { M.unmountLibraryFile(selected()); },
+          w: 60,
+          isDisabled: function () { return !file() || file().mountedSlot < 0; },
+          onClick: function () { M.unmountLibraryFile(file()); },
         })),
-        this.add(button("SAVE", { w: 44, isDisabled: none, tooltip: "Download file", onClick: function () { M.downloadLibraryFile(selected()); } })),
+        this.add(button("SAVE", { w: 40, isDisabled: noFile, tooltip: "Download file", onClick: function () { M.downloadLibraryFile(file()); } })),
         this.add(button("DELETE", {
-          w: 54,
-          isDisabled: none,
+          w: 52,
+          isDisabled: function () { return !file() && !folder(); },
           onClick: function () {
-            const info = selected();
-            confirmThen("DELETE", "Move " + info.name + " to the library trash?", function () { M.deleteLibraryFile(info); });
+            const info = file();
+            if (info) {
+              confirmThen("DELETE", "Move " + info.name + " to the library trash?", function () { M.deleteLibraryFile(info); });
+              return;
+            }
+            const dir = folder();
+            confirmThen("DELETE", "Delete the empty folder " + dir.name + "?", function () { M.deleteLibraryFolder(dir); });
+          },
+        })),
+        this.add(button("INSPECT", {
+          w: 58,
+          tooltip: "Show the files inside an ATR image",
+          isDisabled: function () { return !file() || file().format !== "atr" || !window.A8EAtrInspector; },
+          onClick: () => this.openAtr(file()),
+        })),
+        this.nameInput,
+        this.add(button("NEW DIR", {
+          w: 58,
+          isDisabled: function () { return !name(); },
+          onClick: () => {
+            M.createLibraryFolder(name(), this.folderId);
+            this.nameInput.setValue("");
+          },
+        })),
+        this.add(button("RENAME", {
+          w: 54,
+          tooltip: "Rename the selected folder",
+          isDisabled: function () { return !folder() || !name() || !M.canRenameLibraryFolder(); },
+          onClick: () => {
+            M.renameLibraryFolder(folder(), name());
+            this.nameInput.setValue("");
+          },
+        })),
+        this.add(button("CUT", {
+          w: 36,
+          tooltip: "Mark the file to move it with PASTE",
+          isDisabled: noFile,
+          onClick: () => { this.cutFile = file(); },
+        })),
+        this.add(button("PASTE", {
+          w: 46,
+          tooltip: "Move the marked file into this folder",
+          isDisabled: () => !this.cutFile || this.cutFile.folderId === this.folderId,
+          onClick: () => {
+            M.moveLibraryFile(this.cutFile, this.folderId);
+            this.cutFile = null;
+          },
+        })),
+        this.add(button("TRASH", { w: 46, accent: "pink", onClick: () => this.setMode("trash") })),
+        this.add(button("EXPORT", { w: 52, tooltip: "Download the full library as .a8e", onClick: function () { M.exportLibrary(false); } })),
+        this.add(button("WORKSPACE", { w: 72, tooltip: "Download only the mounted disks as .a8e", onClick: function () { M.exportLibrary(true); } })),
+        this.add(button("IMPORT", {
+          w: 52,
+          tooltip: "Import an .a8e library package",
+          onClick: function () {
+            M.importLibrary(function (message) {
+              return window.NeonDeck.confirm({ title: "IMPORT", message: message, confirmLabel: "IMPORT" });
+            });
           },
         })),
       ];
+      this.fileControls = this.fileTools.concat([this.list]);
+    }
+
+    // TRASH mode: deleted files, newest first.
+    buildTrashMode() {
+      this.trashList = this.add(new W.A8EList({
+        columns: [
+          { key: "name", label: "NAME", width: 5 },
+          { key: "size", label: "SIZE", width: 1.6, align: "right" },
+          { key: "deleted", label: "DELETED", width: 3 },
+        ],
+        emptyText: "Trash is empty.",
+        getRowKey: function (row) { return row.entry.id; },
+      }));
+      const entry = () => {
+        const row = this.trashList.getSelected();
+        return row ? row.entry : null;
+      };
+      const none = function () { return !entry(); };
+      this.trashTools = [
+        this.add(button("BACK", { w: 44, onClick: () => this.setMode("files") })),
+        this.add(button("RESTORE", { w: 60, isDisabled: none, onClick: function () { M.restoreLibraryTrash(entry()); } })),
+        this.add(button("PURGE", {
+          w: 48,
+          accent: "pink",
+          isDisabled: none,
+          onClick: function () {
+            const item = entry();
+            confirmThen("PURGE", "Delete " + item.name + " forever?", function () { M.purgeLibraryTrash(item); });
+          },
+        })),
+      ];
+      this.trashControls = this.trashTools.concat([this.trashList]);
+    }
+
+    // ATR mode: read-only view of the DOS 2 directory of an ATR image.
+    buildAtrMode() {
+      this.atrList = this.add(new W.A8EList({
+        columns: [
+          { key: "name", label: "FILE", width: 3 },
+          { key: "sectors", label: "SECTORS", width: 1.5, align: "right" },
+          { key: "start", label: "START", width: 1.3, align: "right" },
+          { key: "status", label: "STATUS", width: 1.6 },
+        ],
+        emptyText: "No files in the directory.",
+        getRowKey: function (row) { return row.name + "#" + row.start; },
+        onActivate: (row) => this.previewAtrEntry(row.entry),
+      }));
+      this.previewList = this.add(new W.A8EList({
+        columns: [{ key: "text", label: "", width: 1 }],
+        rowH: 13,
+        emptyText: "Select a file and use VIEW.",
+        getRowKey: function (row) { return row.index; },
+      }));
+      const entry = () => {
+        const row = this.atrList.getSelected();
+        return row ? row.entry : null;
+      };
+      const none = function () { return !entry(); };
+      this.atrTools = [
+        this.add(button("BACK", { w: 44, onClick: () => this.setMode("files") })),
+        this.add(button("VIEW", { w: 44, isDisabled: none, onClick: () => this.previewAtrEntry(entry()) })),
+        this.add(button("EXTRACT", { w: 60, isDisabled: none, tooltip: "Download the file", onClick: () => this.extractAtrEntry(entry()) })),
+      ];
+      this.atrControls = this.atrTools.concat([this.atrList, this.previewList]);
+    }
+
+    activeControls() {
+      if (this.mode === "trash") return this.trashControls;
+      if (this.mode === "atr") return this.atrControls;
+      return this.fileControls;
+    }
+
+    setMode(mode) {
+      this.mode = mode;
+      if (mode !== "atr") {
+        this.atr = null;
+        this.preview = null;
+      }
+      this.layout();
+    }
+
+    selectedOf(kind) {
+      const row = this.list.getSelected();
+      return row && row.kind === kind ? row.item : null;
+    }
+
+    activate(row) {
+      if (row.kind === "file") {
+        M.mountLibraryFile(row.item, this.slotSelect.getValue() | 0);
+        return;
+      }
+      this.folderId = row.kind === "up" ? row.id : row.item.id;
+      this.list.clearSelection();
+    }
+
+    openAtr(info) {
+      M.readLibraryBytes(info).then((bytes) => {
+        this.atr = { info: info, bytes: bytes, inspection: window.A8EAtrInspector.inspect(bytes) };
+        this.preview = null;
+        this.atrList.clearSelection();
+        this.setMode("atr");
+        // An image without a known filesystem shows its raw bytes.
+        if (this.atr.inspection.valid && !this.atr.inspection.filesystem) this.setPreview(hexLines(bytes));
+      }).catch(function (err) {
+        M.log("LIBRARY", "Cannot inspect " + info.name + ": " + (err && err.message ? err.message : err), "error");
+      });
+    }
+
+    extractEntry(entry) {
+      return window.A8EAtrInspector.extractFile(this.atr.bytes, this.atr.inspection, entry);
+    }
+
+    previewAtrEntry(entry) {
+      try {
+        const bytes = this.extractEntry(entry);
+        const inspector = window.A8EAtrInspector;
+        const lines = looksLikeText(entry.name, bytes) && typeof inspector.decodeAtascii === "function"
+          ? inspector.decodeAtascii(bytes).split("\n")
+          : hexLines(bytes);
+        this.setPreview(lines);
+      } catch (err) {
+        M.log("LIBRARY", "Cannot read " + entry.name + ": " + (err && err.message ? err.message : err), "error");
+      }
+    }
+
+    extractAtrEntry(entry) {
+      try {
+        M.downloadBytes(this.extractEntry(entry), entry.name || "file.bin");
+      } catch (err) {
+        M.log("LIBRARY", "Cannot extract " + entry.name + ": " + (err && err.message ? err.message : err), "error");
+      }
+    }
+
+    setPreview(lines) {
+      this.preview = lines;
+      this.previewList.clearSelection();
+      this.previewList.setRows(lines.map(function (line, index) { return { index: index, text: line }; }));
+      this.layout();
     }
 
     getMinPanelSize() {
-      return { w: 330, h: 180 };
+      return { w: 360, h: 200 };
     }
 
     layout() {
-      this.slotSelect.moveTo(this.x, this.y);
-      const bottom = W.flowButtons(this.tools, this.x + 60, this.y, this.w - 60, 6);
-      this.list.setBounds(this.x, bottom + 8, this.w, this.y + this.h - bottom - 8);
+      const tools = this.mode === "trash" ? this.trashTools : this.mode === "atr" ? this.atrTools : this.fileTools;
+      const bottom = W.flowButtons(tools, this.x, this.y, this.w, 6);
+      // One text line under the buttons: the folder path or the ATR summary.
+      this.infoY = bottom + 6;
+      const listY = bottom + 22;
+      const listH = this.y + this.h - listY;
+      this.list.setBounds(this.x, listY, this.w, listH);
+      this.trashList.setBounds(this.x, listY, this.w, listH);
+      const split = this.preview ? Math.round(listH * 0.45) : listH;
+      this.atrList.setBounds(this.x, listY, this.w, split);
+      this.previewList.setBounds(this.x, listY + split + 6, this.w, Math.max(0, listH - split - 6));
     }
 
     drawContent() {
-      this.list.setRows(M.listLibraryFiles().map(function (info) {
-        return {
-          info: info,
+      if (this.mode === "trash") return this.drawTrash();
+      if (this.mode === "atr") return this.drawAtr();
+      return this.drawFiles();
+    }
+
+    drawFiles() {
+      // The folder may be gone after a delete or an import.
+      if (!M.getLibraryFolder(this.folderId)) this.folderId = "root";
+      const folderId = this.folderId;
+      const path = M.getLibraryFolderPath(folderId);
+      const rows = [];
+      if (path.length > 1) rows.push({ kind: "up", id: path[path.length - 2].id, name: "..", type: "DIR" });
+      for (const folder of M.listLibraryFolders(folderId)) {
+        rows.push({ kind: "folder", id: folder.id, item: folder, name: "[" + folder.name + "]", type: "DIR", color: "line" });
+      }
+      for (const info of M.listLibraryFiles()) {
+        if (String(info.folderId || "root") !== folderId) continue;
+        rows.push({
+          kind: "file",
+          id: info.id,
+          item: info,
           name: info.name + (info.dirty ? " *" : ""),
           type: String(info.format || "").toUpperCase(),
           size: formatSize(info.size),
           drive: info.mountedSlot >= 0 ? "D" + (info.mountedSlot + 1) + ":" : "",
           color: info.mountedSlot >= 0 ? "amber" : null,
+        });
+      }
+      this.list.setRows(rows);
+      const where = path.map(function (p) { return p.name; }).join(" / ");
+      drawText(where + (this.cutFile ? "   CUT: " + this.cutFile.name : ""), this.x, this.infoY, { color: "muted", maxW: this.w });
+    }
+
+    drawTrash() {
+      this.trashList.setRows(M.listLibraryTrash().map(function (entry) {
+        return {
+          entry: entry,
+          name: entry.name,
+          size: entry.size ? formatSize(entry.size) : "",
+          deleted: entry.deletedAt ? new Date(entry.deletedAt).toLocaleString() : "",
+        };
+      }));
+      drawText("TRASH: deleted files stay here until PURGE", this.x, this.infoY, { color: "muted" });
+    }
+
+    drawAtr() {
+      if (!this.atr) {
+        this.setMode("files");
+        return;
+      }
+      const inspection = this.atr.inspection;
+      let info;
+      if (!inspection.valid) {
+        info = "INVALID ATR: " + inspection.error;
+      } else {
+        const header = inspection.header;
+        info = (inspection.filesystem ? inspection.filesystem.name : "Unknown filesystem") + " | " +
+          header.sectorSize + "-byte sectors | " + header.totalSectors + " sectors";
+      }
+      drawText(this.atr.info.name + ": " + info, this.x, this.infoY, { color: inspection.valid ? "muted" : "pink", maxW: this.w });
+      const entries = inspection.valid && inspection.filesystem ? inspection.entries : [];
+      this.atrList.setRows(entries.map(function (entry) {
+        return {
+          entry: entry,
+          name: entry.name,
+          sectors: String(entry.sectors),
+          start: String(entry.startSector),
+          status: entry.locked ? "LOCKED" : entry.open ? "OPEN" : "READY",
         };
       }));
     }
+  }
+
+  function looksLikeText(name, bytes) {
+    if (/\.(txt|doc|lst|bas|asm|cfg)$/i.test(name || "")) return true;
+    const count = Math.min(bytes.length, 4096);
+    if (!count) return false;
+    let printable = 0;
+    for (let i = 0; i < count; i++) {
+      const code = bytes[i] & 0x7f;
+      if (code === 0x1b || code === 0x09 || code === 0x0a || code === 0x0d || (code >= 0x20 && code <= 0x7e)) printable++;
+    }
+    return printable / count >= 0.85;
+  }
+
+  function hexLines(bytes) {
+    const lines = [];
+    const length = Math.min(bytes.length, 4096);
+    for (let offset = 0; offset < length; offset += 8) {
+      const hex = [];
+      let ascii = "";
+      for (let i = offset; i < Math.min(offset + 8, length); i++) {
+        hex.push(bytes[i].toString(16).padStart(2, "0").toUpperCase());
+        ascii += bytes[i] >= 0x20 && bytes[i] <= 0x7e ? String.fromCharCode(bytes[i]) : ".";
+      }
+      lines.push(offset.toString(16).padStart(4, "0").toUpperCase() + "  " + hex.join(" ").padEnd(24) + "  " + ascii);
+    }
+    if (bytes.length > length) lines.push("... " + (bytes.length - length) + " more bytes");
+    return lines;
   }
 
   // -------------------------------------------------------------------
@@ -817,7 +1130,26 @@
   // Default layout: computed once from the window size; the user can move,
   // resize, show, and hide panels, and Neon Deck saves the result.
 
-  function defaultPanels() {
+  // Layout presets, as the Emulation / Work / Development schemes of
+  // index.html. Each preset sets the position and the visibility of every panel.
+  const LAYOUT_PRESETS = {
+    emulation: ["screen", "machine", "media", "feed"],
+    work: ["screen", "machine", "media", "feed", "library", "hostfs"],
+    development: ["screen", "machine", "media", "hostfs", "assembler", "debugger"],
+  };
+  const PRESET_STORAGE_KEY = "a8e_deck_layout_preset";
+
+  function storedPreset() {
+    try {
+      const value = window.localStorage.getItem(PRESET_STORAGE_KEY);
+      return Object.prototype.hasOwnProperty.call(LAYOUT_PRESETS, value) ? value : "work";
+    } catch {
+      return "work";
+    }
+  }
+
+  function defaultPanels(preset) {
+    const name = LAYOUT_PRESETS[preset] ? preset : "work";
     const cw = Math.max(1100, window.innerWidth - 44);
     const ch = Math.max(700, window.innerHeight - 44);
     const gap = 10;
@@ -825,30 +1157,81 @@
     const sideW = 330;
     const sideX = cw - sideW - 18;
     const screenW = sideX - gap - left;
-    const screenH = Math.min(Math.round((screenW - 12) / 1.4 + 42), Math.round(ch * 0.66));
+    const fitH = Math.round((screenW - 12) / 1.4 + 42);
+    // EMULATION gives the screen the full height; the others keep a tool row.
+    const screenH = Math.min(fitH, name === "emulation" ? ch - 40 : Math.round(ch * 0.66));
     const lowY = 28 + screenH + gap;
     const lowH = Math.max(170, ch - lowY - 12);
     const keyboardW = Math.min(screenW - 200 - gap, 760);
     const machineH = 300;
-    return [
+    const mediaH = Math.max(260, Math.min(screenH - machineH - gap, 330));
+    const leftW = Math.round(screenW * 0.55);
+    const rightX = left + leftW + gap;
+    const rightW = screenW - leftW - gap;
+    const sideLowY = name === "emulation" ? 28 + machineH + gap + mediaH + gap : lowY;
+    const sideLowH = Math.max(120, ch - sideLowY - 12);
+    const panels = [
       { key: "screen", x: left, y: 28, w: screenW, h: screenH, label: "ATARI 800 XL", accent: "line", minSize: { w: 300, h: 240 } },
       { key: "machine", x: sideX, y: 28, w: sideW, h: machineH, label: "MACHINE", accent: "amber", minSize: { w: 260, h: 250 } },
-      { key: "media", x: sideX, y: 28 + machineH + gap, w: sideW, h: screenH - machineH - gap, label: "MEDIA", accent: "pink", minSize: { w: 260, h: 260 } },
-      { key: "keyboard", x: left, y: lowY, w: keyboardW, h: lowH, label: "KEYBOARD", accent: "line", minSize: { w: 420, h: 170 }, visible: false },
-      { key: "joystick", x: left + keyboardW + gap, y: lowY, w: 200, h: lowH, label: "JOYSTICK", accent: "pink", minSize: { w: 180, h: 120 }, visible: false },
-      { key: "feed", x: sideX, y: lowY, w: sideW, h: lowH, label: "DATA FEED", accent: "line", minSize: { w: 220, h: 120 } },
-      { key: "library", x: left, y: lowY, w: Math.round(screenW * 0.55), h: lowH, label: "DISK LIBRARY", accent: "amber", minSize: { w: 330, h: 180 }, visible: false },
-      { key: "hostfs", x: left + Math.round(screenW * 0.55) + gap, y: lowY, w: Math.round(screenW * 0.45) - gap, h: lowH, label: "HOSTFS (H:)", accent: "amber", minSize: { w: 300, h: 160 }, visible: false },
-      { key: "assembler", x: left, y: lowY, w: Math.round(screenW * 0.55), h: lowH, label: "ASSEMBLER", accent: "line", minSize: { w: 320, h: 200 }, visible: false },
-      { key: "debugger", x: left + Math.round(screenW * 0.55) + gap, y: lowY, w: Math.round(screenW * 0.45) - gap, h: lowH, label: "DEBUGGER", accent: "pink", minSize: { w: 300, h: 200 }, visible: false },
-      { key: "snapshots", x: 18, y: 300, w: 132, h: 200, label: "SNAPSHOTS", accent: "amber", minSize: { w: 120, h: 160 }, visible: false },
+      { key: "media", x: sideX, y: 28 + machineH + gap, w: sideW, h: mediaH, label: "MEDIA", accent: "pink", minSize: { w: 260, h: 260 } },
+      { key: "keyboard", x: left, y: lowY, w: keyboardW, h: lowH, label: "KEYBOARD", accent: "line", minSize: { w: 420, h: 170 } },
+      { key: "joystick", x: left + keyboardW + gap, y: lowY, w: 200, h: lowH, label: "JOYSTICK", accent: "pink", minSize: { w: 180, h: 120 } },
+      { key: "feed", x: sideX, y: sideLowY, w: sideW, h: sideLowH, label: "DATA FEED", accent: "line", minSize: { w: 220, h: 120 } },
+      { key: "library", x: left, y: lowY, w: leftW, h: lowH, label: "DISK LIBRARY", accent: "amber", minSize: { w: 360, h: 200 } },
+      // DEVELOPMENT puts H: in the side column, next to the assembler.
+      name === "development"
+        ? { key: "hostfs", x: sideX, y: lowY, w: sideW, h: lowH, label: "HOSTFS (H:)", accent: "amber", minSize: { w: 300, h: 160 } }
+        : { key: "hostfs", x: rightX, y: lowY, w: rightW, h: lowH, label: "HOSTFS (H:)", accent: "amber", minSize: { w: 300, h: 160 } },
+      { key: "assembler", x: left, y: lowY, w: leftW, h: lowH, label: "ASSEMBLER", accent: "line", minSize: { w: 320, h: 200 } },
+      { key: "debugger", x: rightX, y: lowY, w: rightW, h: lowH, label: "DEBUGGER", accent: "pink", minSize: { w: 300, h: 200 } },
+      { key: "snapshots", x: 18, y: 300, w: 132, h: 200, label: "SNAPSHOTS", accent: "amber", minSize: { w: 120, h: 160 } },
     ];
+    const visible = new Set(LAYOUT_PRESETS[name]);
+    for (const panel of panels) panel.visible = visible.has(panel.key);
+    return panels;
+  }
+
+  function applyLayoutPreset(name) {
+    const d = deck();
+    if (!d.layoutManager || !LAYOUT_PRESETS[name]) return;
+    d.layoutManager.applyPanelLayout(defaultPanels(name));
+    d.syncPanelBoundComponents();
+    d.saveLayoutState();
+    try {
+      window.localStorage.setItem(PRESET_STORAGE_KEY, name);
+    } catch {
+      // The preset still applies without storage.
+    }
+    M.log("DECK", "Layout preset " + name.toUpperCase());
+  }
+
+  // Maps a drop point to the topmost visible panel under it. The screen,
+  // the disk library, and HostFS accept files; other panels ignore drops.
+  function resolveDrop(clientX, clientY) {
+    const canvas = document.querySelector("#cnv canvas.p5Canvas");
+    const d = deck();
+    if (!canvas || !d.layoutManager) return { kind: "screen" };
+    const bounds = canvas.getBoundingClientRect();
+    const x = clientX - bounds.left;
+    const y = clientY - bounds.top;
+    const panels = d.layoutManager.getDrawablePanels();
+    for (let i = panels.length - 1; i >= 0; i--) {
+      const panel = panels[i];
+      if (!panel.contains(x, y)) continue;
+      if (panel.key === "screen") return { kind: "screen" };
+      if (panel.key === "hostfs") return { kind: "hostfs" };
+      if (panel.key === "library") return { kind: "library", folderId: libraryPanel ? libraryPanel.folderId : "root" };
+      return null;
+    }
+    return null;
   }
 
   // Panels are created in p5 setup, when the p5 global functions exist.
   function createPanels() {
     screenPanel = new ScreenPanel();
     assemblerPanel = new AssemblerPanel();
+    libraryPanel = new LibraryPanel();
+    M.setDropResolver(resolveDrop);
     const panelWidgets = {
       screen: screenPanel,
       machine: new MachinePanel(),
@@ -856,7 +1239,7 @@
       keyboard: new WidgetPanel(new W.AtariKeyboardWidget(M)),
       joystick: new WidgetPanel(new W.JoystickWidget(M)),
       feed: new FeedPanel(),
-      library: new LibraryPanel(),
+      library: libraryPanel,
       hostfs: new HostFsPanel(),
       assembler: assemblerPanel,
       debugger: new DebuggerPanel(),
@@ -867,6 +1250,8 @@
     });
   }
 
+  const DECK_FPS = 30;
+
   deck().configure({
     title: "jsA8E NEON DECK",
     subtitleX: 190,
@@ -874,8 +1259,13 @@
     minCanvasHeight: 700,
     canvasMarginX: 24,
     canvasMarginY: 24,
-    panels: defaultPanels(),
+    panels: defaultPanels(storedPreset()),
     createPanelWidgets: createPanels,
+    // The emulator draws its own canvas, so the deck UI does not need 60 fps.
+    // 30 fps halves the p5 cost and keeps the LEDs and hover feedback smooth.
+    onReady: function () {
+      frameRate(DECK_FPS);
+    },
     createControls: function () {
       return [screenSync, focusGuard];
     },
