@@ -1,5 +1,36 @@
 # NOTES.md
 
+- 2026-12-17 (branch `neon_deck`, experimental): added `jsA8E/deck.html`, a
+  feasibility prototype of the jsA8E interface built on Neon Deck (p5.js
+  canvas panels). Files: `jsA8E/deck.html`, `jsA8E/js/deck/{deck_conf,
+  deck_machine,deck_widgets,deck_panels}.js`, `jsA8E/js/external/p5/p5.js`
+  (p5.js 1.4.1) and `jsA8E/js/external/neon-deck/neon-deck.js` (bundle from
+  neon-deck-starter `5360274`). p5 is an accepted, scoped exception to the
+  no-external-dependencies rule for this experiment only; legal review is
+  deferred. `index.html` and the emulator core are unchanged.
+  - Design: `deck_machine.js` owns all DOM work (screen canvas, physical keys,
+    file pickers, downloads, ROM persistence) and reuses `A8EApp`,
+    `A8ERomLibrary`, `A8EAutomation`, the snapshot quick slot, and the
+    `a8e_*` preference keys. Panels only call `window.A8EDeckMachine`.
+  - Screen: the emulator canvas stays a DOM element (the worker owns it as
+    OffscreenCanvas) laid over the p5 canvas inside the SCREEN panel. Panels
+    drawn later are cut out of it with an even-odd `clip-path`; it is hidden
+    while a Neon Deck popup is open.
+  - Keys: screen keydown/keyup call `stopPropagation()` so p5 and Neon Deck
+    text widgets never see emulator input; blur releases only physical keys,
+    so virtual keys pressed on the canvas stay down.
+  - Neon Deck draws all panel frames before all panel contents; deck panels
+    repaint their own opaque frame first so overlapped panels stay opaque.
+  - Verified in headless Chrome with a synthetic test OS ROM (no Atari ROMs
+    in the workspace): worker and main-thread backends at full NTSC speed
+    (~1.80 MHz), virtual START, physical F2, joystick PORTA/TRIG0, assembler
+    to H:, HostFS list, snapshot save/restore, debugger disassembly. p5
+    `draw()` cost ~9-10 ms per frame with all panels open (software render).
+  - Not yet covered: real OS/BASIC boot, disk library folders/trash/import,
+    ATR inspector, mobile layout, layout presets, Tauri file-drop bridge, and
+    a lint run (ESLint is not installed locally; `eslint.config.cjs` now
+    ignores `js/external/**` and declares p5 globals for `js/deck/**`).
+
 - 2026-10-23: fixed host `Shift+Arrow` cursor-key handling in jsA8E. The
   keydown records whether an arrow was mapped as an Atari cursor key or a
   joystick direction; keyup releases the same path even if Shift was released

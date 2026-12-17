@@ -5,6 +5,10 @@
 - Files: `jsA8E/index.html`, `jsA8E/style.css`, `jsA8E/js/app/ui.js`, `jsA8E/js/app/hostfs_ui.js`, `jsA8E/js/app/assembler_ui.js`, `jsA8E/js/app/snapshot_ui.js`, `jsA8E/js/core/assembler_core.js`, `jsA8E/js/core/assembler/shared.js`, `jsA8E/js/core/assembler/lexer.js`, `jsA8E/js/core/assembler/preprocessor.js`, `jsA8E/js/core/assembler/parser.js`, `jsA8E/js/core/assembler/object_writer.js`, `jsA8E/js/core/assembler/assembler.js`, `jsA8E/js/app/a8e.js`, `jsA8E/js/app/version.js`
 - Purpose: provide browser controls and status for emulator operation.
 - Status: verified on 2026-09-14 (`implemented`).
+- 2026-12-17 (branch `neon_deck`): experimental `jsA8E/deck.html` rebuilds
+  this interface on Neon Deck (p5.js canvas panels) to test feasibility. It
+  is a separate page; `index.html` and `ui.js` are unchanged. Details and
+  limits are in `implementation/NOTES.md`.
 - 2026-09-18: added selectable `Emulation`, `Work`, and `Development` layout
   presets beside Start/Pause, Reset, and Audio. The active presentation mode
   persists in `localStorage`; layout changes do not reset the emulator. The

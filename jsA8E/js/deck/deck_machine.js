@@ -1,0 +1,1282 @@
+// Emulator bridge for the experimental Neon Deck page (deck.html).
+//
+// This file owns every DOM-side part of the deck page: the emulator screen
+// canvas (laid over the p5 canvas), physical keyboard input, file pickers,
+// downloads, ROM persistence, and the emulator app instance. The Neon Deck
+// panels only call the actions exposed on window.A8EDeckMachine and read its
+// state each frame. It reuses the same app, ROM library, snapshot storage,
+// and localStorage preference keys as index.html.
+(function () {
+  "use strict";
+
+  const Util = window.A8EUtil;
+  const NATIVE_W = 336;
+  const NATIVE_H = 240;
+  const DRIVE_COUNT = 8;
+  const DRIVE_POLL_MS = 750;
+  const ACTIVITY_MS = 900;
+  const SNAPSHOT_DB = "a8e_snapshots";
+  const SNAPSHOT_STORE = "slots";
+  const SNAPSHOT_QUICK_KEY = "quick";
+
+  const MEMORY_OPTIONS = [
+    { value: "none", label: "64K" },
+    { value: "130xe-128k", label: "128K 130XE" },
+    { value: "rambo-192k", label: "192K RAMBO" },
+    { value: "rambo-256k", label: "256K RAMBO" },
+    { value: "rambo-320k", label: "320K RAMBO" },
+    { value: "compy-320k", label: "320K COMPY" },
+    { value: "rambo-576k", label: "576K RAMBO" },
+    { value: "compy-576k", label: "576K COMPY" },
+    { value: "rambo-1088k", label: "1088K RAMBO" },
+    { value: "ultimate1mb", label: "U1MB (WIP)" },
+  ];
+
+  const state = {
+    app: null,
+    booted: false,
+    bootError: "",
+    canvas: null,
+    host: null,
+    useWorker: false,
+    crtEnabled: true,
+    videoStandard: "ntsc",
+    memoryExpansion: "130xe-128k",
+    romSources: { os: null, basic: null },
+    storedRomCount: 0,
+    driveNames: new Array(DRIVE_COUNT).fill(""),
+    driveActivity: new Array(DRIVE_COUNT).fill(null),
+    runPauseBusy: "",
+    pressedCodes: new Set(),
+    physicalKeys: new Map(),
+    quickSnapshot: null,
+    screenRect: null,
+    renderW: 0,
+    renderH: 0,
+    debugState: null,
+    disassembly: [],
+    breakpoints: [],
+  };
+
+  let romLibrary = null;
+  let romLibraryReady = Promise.resolve();
+  let primaryDriveQueue = Promise.resolve();
+  let standbyXexPromise = null;
+  let logSink = null;
+  const logQueue = [];
+
+  // ---------------------------------------------------------------------
+  // Telemetry: events are queued until the deck installs its DATA FEED.
+
+  function log(source, message, level) {
+    const entry = { source: source, message: String(message), level: level || "info" };
+    if (logSink) logSink(entry);
+    else logQueue.push(entry);
+  }
+
+  function setLogSink(fn) {
+    logSink = typeof fn === "function" ? fn : null;
+    while (logSink && logQueue.length) logSink(logQueue.shift());
+  }
+
+  function errorText(err, fallback) {
+    return err && err.message ? err.message : fallback;
+  }
+
+  // ---------------------------------------------------------------------
+  // Preferences shared with index.html.
+
+  function readStorage(key) {
+    try {
+      return window.localStorage ? window.localStorage.getItem(key) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function writeStorage(key, value) {
+    try {
+      if (window.localStorage) window.localStorage.setItem(key, String(value));
+    } catch {
+      // Preferences are optional.
+    }
+  }
+
+  function readUrlParam(name) {
+    try {
+      return new URLSearchParams(window.location.search).get(name);
+    } catch {
+      return null;
+    }
+  }
+
+  function normalizeVideoStandard(value) {
+    const text = String(value || "").trim().toLowerCase();
+    return text === "pal" || text === "ntsc" ? text : null;
+  }
+
+  function normalizeMemoryExpansion(value) {
+    const text = String(value || "").trim().toLowerCase();
+    return MEMORY_OPTIONS.some(function (option) { return option.value === text; })
+      ? text
+      : null;
+  }
+
+  function resolveWorkerPreference() {
+    const noWorker = String(readUrlParam("a8e_no_worker") || "").toLowerCase();
+    if (noWorker === "1" || noWorker === "true") return false;
+    const worker = String(readUrlParam("a8e_worker") || "").toLowerCase();
+    if (worker === "1" || worker === "true") return true;
+    if (worker === "0" || worker === "false") return false;
+    return null;
+  }
+
+  // ---------------------------------------------------------------------
+  // Files: pickers and downloads.
+
+  function pickFiles(accept, multiple) {
+    return new Promise(function (resolve) {
+      const input = document.createElement("input");
+      input.type = "file";
+      if (accept) input.accept = accept;
+      input.multiple = !!multiple;
+      input.style.display = "none";
+      document.body.appendChild(input);
+      input.addEventListener("change", function () {
+        const files = Array.from(input.files || []);
+        input.remove();
+        resolve(files);
+      });
+      input.addEventListener("cancel", function () {
+        input.remove();
+        resolve([]);
+      });
+      input.click();
+    });
+  }
+
+  function toArrayBuffer(bytes) {
+    if (bytes instanceof ArrayBuffer) return bytes;
+    const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || 0);
+    return view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength);
+  }
+
+  function downloadBytes(bytes, name, mimeType) {
+    const blob = new Blob([bytes], { type: mimeType || "application/octet-stream" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = name;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  }
+
+  function extensionOf(name) {
+    const text = String(name || "");
+    const dot = text.lastIndexOf(".");
+    return dot >= 0 ? text.slice(dot).toLowerCase() : "";
+  }
+
+  // Same ZIP rule as index.html: the first ATR, else the first XEX.
+  async function resolveDiskFile(file) {
+    const raw = await Util.readFileAsArrayBuffer(file);
+    if (extensionOf(file.name) !== ".zip") return { buffer: raw, name: file.name };
+    const unzipSync = window.fflate && window.fflate.unzipSync;
+    if (typeof unzipSync !== "function") throw new Error("ZIP support unavailable (fflate not loaded).");
+    const entries = unzipSync(new Uint8Array(raw));
+    const names = Object.keys(entries);
+    const entryName =
+      names.find(function (n) { return extensionOf(n) === ".atr"; }) ||
+      names.find(function (n) { return extensionOf(n) === ".xex"; });
+    if (!entryName) throw new Error("ZIP archive does not contain .atr or .xex files.");
+    return { buffer: toArrayBuffer(entries[entryName]), name: entryName };
+  }
+
+  // ---------------------------------------------------------------------
+  // Screen: a DOM canvas laid over the Neon Deck p5 canvas.
+
+  function createScreen() {
+    const container = document.getElementById("cnv");
+    const host = document.createElement("div");
+    host.id = "deckScreenHost";
+    const canvas = document.createElement("canvas");
+    canvas.id = "screen";
+    canvas.width = NATIVE_W;
+    canvas.height = NATIVE_H;
+    canvas.tabIndex = 0;
+    canvas.setAttribute("aria-label", "Atari display");
+    host.appendChild(canvas);
+    container.appendChild(host);
+    state.host = host;
+    state.canvas = canvas;
+  }
+
+  function isScreenFullscreen() {
+    return !!state.host && document.fullscreenElement === state.host;
+  }
+
+  // The DOM screen is always above the p5 canvas. Deck panels drawn on top
+  // of the screen panel are cut out of it with an even-odd clip path.
+  function clipPathFor(rect, holes) {
+    let cuts = "";
+    for (const hole of holes || []) {
+      const x0 = Math.max(0, hole.x - rect.x);
+      const y0 = Math.max(0, hole.y - rect.y);
+      const x1 = Math.min(rect.w, hole.x + hole.w - rect.x);
+      const y1 = Math.min(rect.h, hole.y + hole.h - rect.y);
+      if (x1 > x0 && y1 > y0) cuts += " M" + x0 + " " + y0 + " H" + x1 + " V" + y1 + " H" + x0 + " Z";
+    }
+    return cuts ? "path(evenodd, 'M0 0 H" + rect.w + " V" + rect.h + " H0 Z" + cuts + "')" : "";
+  }
+
+  // Called by the deck each frame with the display area in p5 canvas
+  // coordinates and the deck rectangles drawn above it. Pass null to hide.
+  function layoutScreen(rect, holes) {
+    const host = state.host;
+    const canvas = state.canvas;
+    if (!host || !canvas) return;
+    if (!rect && !isScreenFullscreen()) {
+      if (host.style.display !== "none") host.style.display = "none";
+      state.screenRect = null;
+      return;
+    }
+    if (host.style.display === "none") host.style.display = "";
+
+    let areaW = NATIVE_W;
+    let areaH = NATIVE_H;
+    if (isScreenFullscreen()) {
+      host.style.left = "";
+      host.style.top = "";
+      host.style.width = "";
+      host.style.height = "";
+      host.style.clipPath = "";
+      areaW = window.innerWidth;
+      areaH = window.innerHeight;
+    } else {
+      const clip = clipPathFor(rect, holes);
+      const key = rect.x + ":" + rect.y + ":" + rect.w + ":" + rect.h + ":" + clip;
+      if (state.screenRect !== key) {
+        state.screenRect = key;
+        host.style.left = rect.x + "px";
+        host.style.top = rect.y + "px";
+        host.style.width = rect.w + "px";
+        host.style.height = rect.h + "px";
+        host.style.clipPath = clip;
+      }
+      areaW = rect.w;
+      areaH = rect.h;
+    }
+
+    const aspect = NATIVE_W / NATIVE_H;
+    let cssW = Math.max(1, Math.floor(areaW));
+    let cssH = Math.round(cssW / aspect);
+    if (cssH > areaH) {
+      cssH = Math.max(1, Math.floor(areaH));
+      cssW = Math.round(cssH * aspect);
+    }
+    const nextW = cssW + "px";
+    const nextH = cssH + "px";
+    if (canvas.style.width !== nextW) canvas.style.width = nextW;
+    if (canvas.style.height !== nextH) canvas.style.height = nextH;
+
+    const app = state.app;
+    if (!app || typeof app.setRenderSize !== "function") return;
+    if (!state.useWorker && !canvas.classList.contains("crtEnabled")) return;
+    const dpr = window.devicePixelRatio || 1;
+    const targetW = Math.max(NATIVE_W, Math.round(cssW * dpr));
+    const targetH = Math.max(NATIVE_H, Math.round(cssH * dpr));
+    if (targetW === state.renderW && targetH === state.renderH) return;
+    state.renderW = targetW;
+    state.renderH = targetH;
+    if (!state.useWorker) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+    app.setRenderSize(targetW, targetH);
+  }
+
+  function focusScreen() {
+    // Deferred so a p5 mousedown default action cannot steal focus again.
+    setTimeout(function () {
+      if (state.canvas) state.canvas.focus({ preventScroll: true });
+    }, 0);
+  }
+
+  function toggleScreenFullscreen() {
+    if (!state.host) return;
+    if (isScreenFullscreen()) {
+      document.exitFullscreen().catch(function () {});
+      return;
+    }
+    state.host.requestFullscreen().then(focusScreen).catch(function (err) {
+      log("SCREEN", "Fullscreen refused: " + errorText(err, "unknown"), "warning");
+    });
+  }
+
+  // ---------------------------------------------------------------------
+  // App creation (worker first, then WebGL, then 2D, as in index.html).
+
+  function createApp(options) {
+    return window.A8EApp.create(options);
+  }
+
+  async function bootApp() {
+    const workerPreference = resolveWorkerPreference();
+    const workerOptions = workerPreference === null
+      ? {}
+      : { worker: workerPreference, noWorker: workerPreference === false };
+    state.useWorker = !!window.A8EApp.shouldUseWorker(
+      Object.assign({ worker: null }, workerOptions),
+    );
+
+    const base = Object.assign({
+      debugEl: null,
+      crtEnabled: state.crtEnabled,
+      audioEnabled: true,
+      turbo: false,
+      sioTurbo: false,
+      optionOnStart: false,
+      keyboardMappingMode: "translated",
+      videoStandard: state.videoStandard,
+      memoryExpansion: state.memoryExpansion,
+      pokeyTrace: false,
+    }, workerOptions);
+
+    if (state.useWorker) {
+      state.canvas.classList.add("crtEnabled");
+      return createApp(Object.assign({ canvas: state.canvas, gl: null, ctx2d: null }, base));
+    }
+
+    let gl = null;
+    const glOptions = {
+      alpha: true,
+      antialias: false,
+      depth: false,
+      stencil: false,
+      premultipliedAlpha: false,
+      preserveDrawingBuffer: false,
+    };
+    try {
+      gl = state.canvas.getContext("webgl2", glOptions) || state.canvas.getContext("webgl", glOptions);
+    } catch {
+      gl = null;
+    }
+    if (gl) {
+      try {
+        if (window.A8EGlRenderer && window.A8EGlRenderer.loadShaderSources) {
+          await window.A8EGlRenderer.loadShaderSources();
+        }
+        const app = createApp(Object.assign({ canvas: state.canvas, gl: gl, ctx2d: null }, base));
+        state.canvas.classList.add("crtEnabled");
+        return app;
+      } catch (err) {
+        log("SCREEN", "WebGL renderer failed, using 2D: " + errorText(err, "unknown"), "warning");
+        const replacement = state.canvas.cloneNode(false);
+        replacement.width = NATIVE_W;
+        replacement.height = NATIVE_H;
+        state.host.replaceChild(replacement, state.canvas);
+        state.canvas = replacement;
+      }
+    }
+    const ctx2d = state.canvas.getContext("2d", { alpha: false });
+    return createApp(Object.assign({ canvas: state.canvas, gl: null, ctx2d: ctx2d }, base));
+  }
+
+  // ---------------------------------------------------------------------
+  // Physical keyboard: the same event shape that ui.js sends to app.onKeyDown.
+
+  function keyToken(e) {
+    return e.code || String(e.key) + ":" + (e.location | 0);
+  }
+
+  function toEmulatorEvent(e, token) {
+    return {
+      key: e.key,
+      code: e.code || "",
+      altGraph: typeof e.getModifierState === "function" && e.getModifierState("AltGraph"),
+      ctrlKey: !!e.ctrlKey,
+      shiftKey: !!e.shiftKey,
+      virtualCtrlKey: false,
+      virtualShiftKey: false,
+      sourceToken: "phys:" + token,
+    };
+  }
+
+  function onScreenKeyDown(e) {
+    // Keep the deck's p5 and text-widget listeners away from emulator input.
+    e.stopPropagation();
+    if (e.key === "Meta" || e.metaKey) return;
+    if (e.key === "F11") {
+      e.preventDefault();
+      toggleScreenFullscreen();
+      return;
+    }
+    const app = state.app;
+    if (!app) return;
+    const token = keyToken(e);
+    const ev = toEmulatorEvent(e, token);
+    state.physicalKeys.set(token, ev);
+    if (e.code) state.pressedCodes.add(e.code);
+    if (app.onKeyDown(ev)) e.preventDefault();
+  }
+
+  function onScreenKeyUp(e) {
+    e.stopPropagation();
+    if (e.key === "Meta" || e.metaKey) return;
+    const app = state.app;
+    if (!app) return;
+    const token = keyToken(e);
+    state.physicalKeys.delete(token);
+    if (e.code) state.pressedCodes.delete(e.code);
+    if (app.onKeyUp(toEmulatorEvent(e, token))) e.preventDefault();
+  }
+
+  // Release only physical keys. Virtual keys pressed with the mouse on the
+  // deck move the focus away from the screen and must stay down.
+  function onScreenBlur() {
+    const app = state.app;
+    state.physicalKeys.forEach(function (ev) {
+      if (app) app.onKeyUp(ev);
+    });
+    state.physicalKeys.clear();
+    state.pressedCodes.clear();
+  }
+
+  // Virtual keyboard, console keys, and joystick (deck widgets).
+  function virtualKey(isDown, def, modifiers, sourceToken) {
+    const app = state.app;
+    if (!app) return;
+    const ev = {
+      key: def.key,
+      code: def.code || "",
+      ctrlKey: !!(modifiers && modifiers.ctrl),
+      shiftKey: !!(modifiers && modifiers.shift),
+      sourceToken: sourceToken,
+    };
+    if (typeof def.sdl === "number") ev.sdlSym = def.sdl;
+    if (isDown) app.onKeyDown(ev);
+    else app.onKeyUp(ev);
+  }
+
+  // ---------------------------------------------------------------------
+  // ROMs, startup media, and drives.
+
+  async function refreshStoredRomCount() {
+    if (!romLibrary) return;
+    try {
+      await romLibraryReady;
+      state.storedRomCount = (await romLibrary.list()).length;
+    } catch {
+      state.storedRomCount = 0;
+    }
+  }
+
+  async function loadRomFromServerOrStorage(kind, serverBytes) {
+    const app = state.app;
+    if (serverBytes) {
+      if (kind === "os") app.loadOsRom(serverBytes);
+      else app.loadBasicRom(serverBytes);
+      state.romSources[kind] = "server";
+      return true;
+    }
+    if (!romLibrary) return false;
+    const stored = await romLibrary.get(kind);
+    if (!stored) return false;
+    if (kind === "os") app.loadOsRom(stored.bytes);
+    else app.loadBasicRom(stored.bytes);
+    state.romSources[kind] = "browser";
+    return true;
+  }
+
+  function queuePrimaryDrive(operation) {
+    const next = primaryDriveQueue.catch(function () {}).then(operation);
+    primaryDriveQueue = next.catch(function (err) {
+      log("MEDIA", "Drive operation failed: " + errorText(err, "unknown"), "error");
+    });
+    return next;
+  }
+
+  function getLibrary() {
+    const app = state.app;
+    if (!app) return null;
+    return typeof app.getDiskLibrary === "function" ? app.getDiskLibrary() : app.diskLibrary || null;
+  }
+
+  function waitForLibraryRestore() {
+    const library = getLibrary();
+    if (!library || typeof library.isRestored !== "function" || library.isRestored()) {
+      return Promise.resolve();
+    }
+    return new Promise(function (resolve) {
+      let unsubscribe = function () {};
+      const check = function () {
+        if (!library.isRestored()) return;
+        unsubscribe();
+        resolve();
+      };
+      unsubscribe = library.onChange(check);
+      check();
+    });
+  }
+
+  function hasPrimaryDriveMedia() {
+    if (state.app.hasMountedDiskForDeviceSlot(0)) return true;
+    const library = getLibrary();
+    return !!(library && library.listFiles().some(function (f) { return (f.mountedSlot | 0) === 0; }));
+  }
+
+  function mountToSlot(buffer, name, slot) {
+    const app = state.app;
+    if (typeof app.loadDiskToDeviceSlotDetailed === "function") {
+      return Promise.resolve(app.loadDiskToDeviceSlotDetailed(buffer, name, slot, null));
+    }
+    app.loadDiskToDeviceSlot(buffer, name, slot);
+    return Promise.resolve(null);
+  }
+
+  function restartMachine() {
+    const app = state.app;
+    if (!app.isReady()) return Promise.resolve();
+    const wasRunning = app.isRunning();
+    return Promise.resolve(app.reset()).then(function () {
+      return wasRunning ? undefined : app.start();
+    }).then(focusScreen);
+  }
+
+  function loadStandbyXex() {
+    if (!standbyXexPromise) {
+      const url = new URL("assets/standby.xex", document.baseURI).toString();
+      standbyXexPromise = Util.fetchOptional(url).then(function (bytes) {
+        if (!bytes) throw new Error("Built-in startup XEX could not be loaded");
+        return bytes;
+      });
+    }
+    return standbyXexPromise;
+  }
+
+  function initializeStartupMedia(bootMountedMedia) {
+    return queuePrimaryDrive(function () {
+      return waitForLibraryRestore().then(function () {
+        if (hasPrimaryDriveMedia()) return false;
+        return loadStandbyXex().then(function (bytes) {
+          return mountToSlot(bytes, "standby.xex", 0).then(function () { return true; });
+        });
+      }).then(function (standbyMounted) {
+        if (state.app.isReady() && (bootMountedMedia || standbyMounted)) {
+          return restartMachine();
+        }
+      });
+    });
+  }
+
+  async function pickRom(kind) {
+    const files = await pickFiles(".rom,.bin,application/octet-stream", false);
+    if (!files.length) return;
+    const file = files[0];
+    try {
+      const buffer = await Util.readFileAsArrayBuffer(file);
+      if (romLibrary) {
+        try {
+          await romLibraryReady;
+          await romLibrary.put(kind, buffer, { filename: file.name });
+        } catch (err) {
+          log("ROM", "Could not save ROM in this browser: " + errorText(err, "unknown"), "warning");
+        }
+      }
+      if (kind === "os") state.app.loadOsRom(buffer);
+      else state.app.loadBasicRom(buffer);
+      state.romSources[kind] = "user";
+      log("ROM", (kind === "os" ? "OS" : "BASIC") + " ROM loaded: " + file.name);
+      await refreshStoredRomCount();
+      if (kind === "os") await initializeStartupMedia(true);
+    } catch (err) {
+      log("ROM", "ROM load failed: " + errorText(err, "unknown"), "error");
+    }
+  }
+
+  async function clearStoredRoms() {
+    if (!romLibrary) return;
+    try {
+      await romLibrary.clear();
+      state.romSources.os = null;
+      state.romSources.basic = null;
+      await refreshStoredRomCount();
+      log("ROM", "Stored ROMs deleted from this browser");
+    } catch (err) {
+      log("ROM", "Could not delete stored ROMs: " + errorText(err, "unknown"), "error");
+    }
+  }
+
+  // D1: with reboot (as the index.html disk button), or any drive without.
+  async function openDisk(slot, autostart) {
+    const files = await pickFiles(".atr,.xex,.zip", false);
+    if (!files.length) return;
+    try {
+      const resolved = await resolveDiskFile(files[0]);
+      await queuePrimaryDrive(function () {
+        return waitForLibraryRestore().then(function () {
+          return mountToSlot(resolved.buffer, resolved.name, slot);
+        }).then(function () {
+          log("MEDIA", "Mounted " + resolved.name + " in D" + (slot + 1) + ":");
+          refreshDriveNames();
+          return autostart ? restartMachine() : undefined;
+        });
+      });
+    } catch (err) {
+      log("MEDIA", "Disk load failed: " + errorText(err, "unknown"), "error");
+    }
+  }
+
+  async function mountDroppedFile(file) {
+    const resolved = await resolveDiskFile(file);
+    await queuePrimaryDrive(function () {
+      return mountToSlot(resolved.buffer, resolved.name, 0).then(function () {
+        log("MEDIA", "Dropped " + resolved.name + " in D1:");
+        refreshDriveNames();
+        return restartMachine();
+      });
+    });
+  }
+
+  function unmountDrive(slot) {
+    const app = state.app;
+    if (!app) return;
+    const library = getLibrary();
+    const mountedFile = library && library.listFiles().find(function (f) {
+      return (f.mountedSlot | 0) === slot;
+    });
+    if (mountedFile) {
+      Promise.resolve(library.unmountFile(mountedFile.id)).then(refreshDriveNames);
+    } else {
+      app.unmountDeviceSlot(slot);
+      refreshDriveNames();
+    }
+    log("MEDIA", "Unmounted D" + (slot + 1) + ":");
+  }
+
+  function refreshDriveNames() {
+    const app = state.app;
+    if (!app || typeof app.getMountedDiskForDeviceSlot !== "function") return;
+    for (let slot = 0; slot < DRIVE_COUNT; slot++) {
+      Promise.resolve(app.getMountedDiskForDeviceSlot(slot)).then(function (info) {
+        state.driveNames[slot] = info && info.name ? String(info.name) : "";
+      }).catch(function () {
+        state.driveNames[slot] = "";
+      });
+    }
+  }
+
+  function getDriveActivity(slot) {
+    const activity = state.driveActivity[slot];
+    if (!activity || activity.until < performance.now()) return null;
+    return activity.write ? "write" : "read";
+  }
+
+  // ---------------------------------------------------------------------
+  // Run control.
+
+  function runPause() {
+    const app = state.app;
+    if (!app || state.runPauseBusy) return;
+    const action = app.isRunning() ? "pause" : "start";
+    state.runPauseBusy = action;
+    Promise.resolve(action === "pause" ? app.pause() : app.start())
+      .then(function () {
+        log("MACHINE", action === "pause" ? "Paused" : "Running");
+      })
+      .catch(function (err) {
+        log("MACHINE", action + " failed: " + errorText(err, "unknown"), "error");
+      })
+      .finally(function () {
+        state.runPauseBusy = "";
+      });
+    if (action === "start") focusScreen();
+  }
+
+  function powerCycle() {
+    if (!state.app) return;
+    state.app.powerCycle();
+    log("MACHINE", "Power cycle");
+    focusScreen();
+  }
+
+  function setCrtEnabled(enabled) {
+    state.crtEnabled = !!enabled;
+    writeStorage("a8e_crt_enabled", String(state.crtEnabled));
+    if (state.app) state.app.setCrtEnabled(state.crtEnabled);
+    if (state.canvas) state.canvas.classList.toggle("crtDisabled", !state.crtEnabled);
+  }
+
+  function setVideoStandard(value) {
+    const next = normalizeVideoStandard(value);
+    if (!next || next === state.videoStandard) return;
+    writeStorage("a8e_video_standard", next);
+    log("MACHINE", "Video standard " + next.toUpperCase() + ": reloading page");
+    setTimeout(function () { window.location.reload(); }, 150);
+  }
+
+  function setMemoryExpansion(value) {
+    const next = normalizeMemoryExpansion(value);
+    if (!next || next === state.memoryExpansion) return;
+    state.memoryExpansion = next;
+    writeStorage("a8e_memory_expansion", next);
+    if (state.app && typeof state.app.reset === "function") {
+      state.app.reset({ memoryExpansion: next });
+    }
+    log("MACHINE", "Memory expansion " + next);
+  }
+
+  // ---------------------------------------------------------------------
+  // Debugger.
+
+  function refreshDebug() {
+    const app = state.app;
+    if (!app) return;
+    const pending = typeof app.getDebugStateAsync === "function"
+      ? app.getDebugStateAsync()
+      : Promise.resolve(app.getDebugState());
+    pending.then(function (debugState) {
+      state.debugState = debugState || null;
+      const automation = window.A8EAutomation;
+      if (!debugState || !automation || !automation.debug) return null;
+      return automation.debug.disassemble({
+        pc: debugState.pc,
+        beforeInstructions: 4,
+        afterInstructions: 10,
+      });
+    }).then(function (result) {
+      if (result && Array.isArray(result.instructions)) state.disassembly = result.instructions;
+    }).catch(function () {
+      // Debug views are informational.
+    });
+  }
+
+  function debugStep(kind) {
+    const app = state.app;
+    if (!app) return;
+    if (app.isRunning()) {
+      log("DEBUG", "Pause the machine before stepping", "warning");
+      return;
+    }
+    const call = kind === "over"
+      ? app.stepOverAsync || app.stepOver
+      : app.stepInstructionAsync || app.stepInstruction;
+    Promise.resolve(call.call(app)).then(refreshDebug);
+  }
+
+  function setBreakpoints(list) {
+    const unique = Array.from(new Set(list.map(function (a) { return a & 0xffff; })));
+    unique.sort(function (a, b) { return a - b; });
+    state.breakpoints = unique;
+    if (state.app && typeof state.app.setBreakpoints === "function") {
+      state.app.setBreakpoints(unique);
+    }
+  }
+
+  function addBreakpoint(text) {
+    const value = parseInt(String(text || "").replace(/^\$/, "").trim(), 16);
+    if (!Number.isFinite(value) || value < 0 || value > 0xffff) {
+      log("DEBUG", "Invalid breakpoint address: " + text, "warning");
+      return false;
+    }
+    setBreakpoints(state.breakpoints.concat([value]));
+    log("DEBUG", "Breakpoint $" + hex16(value));
+    return true;
+  }
+
+  function hex16(value) {
+    return (value & 0xffff).toString(16).toUpperCase().padStart(4, "0");
+  }
+
+  // ---------------------------------------------------------------------
+  // Snapshots: same IndexedDB quick slot as the index.html snapshot panel.
+
+  function openSnapshotDb() {
+    return new Promise(function (resolve, reject) {
+      if (!window.indexedDB) {
+        reject(new Error("IndexedDB is unavailable"));
+        return;
+      }
+      const request = indexedDB.open(SNAPSHOT_DB, 1);
+      request.onupgradeneeded = function () {
+        const db = request.result;
+        if (!db.objectStoreNames.contains(SNAPSHOT_STORE)) {
+          db.createObjectStore(SNAPSHOT_STORE, { keyPath: "id" });
+        }
+      };
+      request.onsuccess = function () { resolve(request.result); };
+      request.onerror = function () { reject(request.error); };
+    });
+  }
+
+  function snapshotStore(mode, operation) {
+    return openSnapshotDb().then(function (db) {
+      return new Promise(function (resolve, reject) {
+        const request = operation(db.transaction(SNAPSHOT_STORE, mode).objectStore(SNAPSHOT_STORE));
+        request.onsuccess = function () { resolve(request.result || null); };
+        request.onerror = function () { reject(request.error); };
+      });
+    });
+  }
+
+  function refreshQuickSnapshot() {
+    return snapshotStore("readonly", function (store) {
+      return store.get(SNAPSHOT_QUICK_KEY);
+    }).then(function (entry) {
+      state.quickSnapshot = entry;
+    }).catch(function () {
+      state.quickSnapshot = null;
+    });
+  }
+
+  async function captureSnapshot() {
+    const automation = window.A8EAutomation;
+    const result = automation && automation.system
+      ? await automation.system.saveSnapshot()
+      : await state.app.saveSnapshot({ savedRunning: !!state.app.isRunning() });
+    const bytes = new Uint8Array(result && (result.buffer || result.bytes) ? result.buffer || result.bytes : 0);
+    return { result: result || {}, bytes: bytes };
+  }
+
+  async function resumeAfterSnapshot(result) {
+    if (!result.savedRunning) return;
+    const automation = window.A8EAutomation;
+    if (automation && automation.system) await automation.system.start();
+    else state.app.start();
+  }
+
+  async function quickSave() {
+    try {
+      const captured = await captureSnapshot();
+      const entry = {
+        id: SNAPSHOT_QUICK_KEY,
+        savedAt: typeof captured.result.savedAt === "number" ? captured.result.savedAt : Date.now(),
+        byteLength: captured.bytes.length,
+        mimeType: captured.result.mimeType || "application/x-a8e-snapshot",
+        buffer: toArrayBuffer(captured.bytes),
+      };
+      await snapshotStore("readwrite", function (store) { return store.put(entry); });
+      state.quickSnapshot = entry;
+      await resumeAfterSnapshot(captured.result);
+      log("SNAPSHOT", "Quick snapshot saved (" + entry.byteLength + " bytes)");
+    } catch (err) {
+      log("SNAPSHOT", "Save failed: " + errorText(err, "unknown"), "error");
+    }
+  }
+
+  async function loadSnapshotBuffer(buffer, label) {
+    try {
+      const automation = window.A8EAutomation;
+      if (automation && automation.system) {
+        await automation.system.loadSnapshot(buffer, { resume: "saved" });
+      } else {
+        await state.app.loadSnapshot(buffer, { resume: "saved" });
+      }
+      refreshDriveNames();
+      log("SNAPSHOT", label + " restored");
+      await initializeStartupMedia(false);
+      focusScreen();
+    } catch (err) {
+      log("SNAPSHOT", "Load failed: " + errorText(err, "unknown"), "error");
+    }
+  }
+
+  function quickLoad() {
+    if (!state.quickSnapshot || !state.quickSnapshot.buffer) {
+      log("SNAPSHOT", "Quick slot is empty", "warning");
+      return Promise.resolve();
+    }
+    return loadSnapshotBuffer(state.quickSnapshot.buffer.slice(0), "Quick snapshot");
+  }
+
+  async function exportSnapshot() {
+    try {
+      const captured = await captureSnapshot();
+      const stamp = new Date(captured.result.savedAt || Date.now()).toISOString().replace(/[:.]/g, "-");
+      downloadBytes(captured.bytes, "jsA8E-" + stamp + ".a8esnap", captured.result.mimeType);
+      await resumeAfterSnapshot(captured.result);
+      log("SNAPSHOT", "Snapshot exported");
+    } catch (err) {
+      log("SNAPSHOT", "Export failed: " + errorText(err, "unknown"), "error");
+    }
+  }
+
+  async function importSnapshot() {
+    const files = await pickFiles(".a8esnap,application/octet-stream", false);
+    if (!files.length) return;
+    const buffer = await Util.readFileAsArrayBuffer(files[0]);
+    await loadSnapshotBuffer(buffer, files[0].name);
+  }
+
+  // ---------------------------------------------------------------------
+  // HostFS (H:).
+
+  function getHostFs() {
+    const app = state.app;
+    return app && app.hDevice && typeof app.hDevice.getHostFs === "function"
+      ? app.hDevice.getHostFs()
+      : null;
+  }
+
+  function listHostFiles() {
+    const hostFs = getHostFs();
+    if (!hostFs || (typeof hostFs.isReady === "function" && !hostFs.isReady())) return [];
+    return hostFs.listFiles();
+  }
+
+  async function uploadHostFiles() {
+    const hostFs = getHostFs();
+    if (!hostFs) return;
+    const files = await pickFiles("", true);
+    for (const file of files) {
+      const buffer = await Util.readFileAsArrayBuffer(file);
+      if (hostFs.writeFile(file.name, new Uint8Array(buffer))) {
+        log("HOSTFS", "Uploaded " + file.name);
+      } else {
+        log("HOSTFS", "Could not write " + file.name + " (locked or invalid name)", "error");
+      }
+    }
+  }
+
+  function downloadHostFile(name) {
+    const hostFs = getHostFs();
+    const data = hostFs && hostFs.readFile(name);
+    if (!data) {
+      log("HOSTFS", "Could not read " + name, "error");
+      return;
+    }
+    downloadBytes(data, name);
+  }
+
+  function deleteHostFile(name) {
+    const hostFs = getHostFs();
+    if (hostFs && hostFs.deleteFile(name)) log("HOSTFS", "Deleted " + name);
+  }
+
+  // Same direct-loader rule as the index.html HostFS play action.
+  function runHostXex(name) {
+    const hostFs = getHostFs();
+    const data = hostFs && hostFs.readFile(name);
+    if (!data) {
+      log("HOSTFS", "Could not read " + name, "error");
+      return;
+    }
+    queuePrimaryDrive(function () {
+      return mountToSlot(toArrayBuffer(data), name, 0).then(function () {
+        log("HOSTFS", "Running " + name + " from D1:");
+        refreshDriveNames();
+        return restartMachine();
+      });
+    });
+  }
+
+  // ---------------------------------------------------------------------
+  // Disk library.
+
+  function listLibraryFiles() {
+    const library = getLibrary();
+    return library ? library.listFiles() : [];
+  }
+
+  async function addLibraryFiles() {
+    const library = getLibrary();
+    if (!library) return;
+    const files = await pickFiles(".atr,.xex", true);
+    for (const file of files) {
+      try {
+        const buffer = await Util.readFileAsArrayBuffer(file);
+        await library.addFile(file.name, buffer, "root");
+        log("LIBRARY", "Added " + file.name);
+      } catch (err) {
+        log("LIBRARY", "Could not add " + file.name + ": " + errorText(err, "unknown"), "error");
+      }
+    }
+  }
+
+  function libraryAction(promise, success) {
+    return Promise.resolve(promise).then(function () {
+      refreshDriveNames();
+      if (success) log("LIBRARY", success);
+    }).catch(function (err) {
+      log("LIBRARY", errorText(err, "Library operation failed"), "error");
+    });
+  }
+
+  function mountLibraryFile(info, slot) {
+    const library = getLibrary();
+    if (!library || !info) return Promise.resolve();
+    return libraryAction(library.mountFile(info.id, slot), "Mounted " + info.name + " in D" + (slot + 1) + ":");
+  }
+
+  function unmountLibraryFile(info) {
+    const library = getLibrary();
+    if (!library || !info) return Promise.resolve();
+    return libraryAction(library.unmountFile(info.id), "Unmounted " + info.name);
+  }
+
+  function deleteLibraryFile(info) {
+    const library = getLibrary();
+    if (!library || !info) return Promise.resolve();
+    return libraryAction(library.deleteFile(info.id), "Moved " + info.name + " to trash");
+  }
+
+  function downloadLibraryFile(info) {
+    const library = getLibrary();
+    if (!library || !info) return Promise.resolve();
+    return Promise.resolve(library.downloadFile(info.id)).then(function (result) {
+      downloadBytes(result.buffer || result.bytes, result.name || info.name);
+    }).catch(function (err) {
+      log("LIBRARY", "Download failed: " + errorText(err, "unknown"), "error");
+    });
+  }
+
+  // ---------------------------------------------------------------------
+  // Assembler: source files live on H:, as in the index.html editor.
+
+  function assemble(sourceText, sourceName, runAfter) {
+    const hostFs = getHostFs();
+    const core = window.A8EAssemblerCore;
+    if (!hostFs || !core) {
+      log("ASM", "Assembler or HostFS unavailable", "error");
+      return null;
+    }
+    const normalize = function (raw) {
+      const text = String(raw || "").trim();
+      return typeof hostFs.normalizeName === "function" ? hostFs.normalizeName(text) || "" : text.toUpperCase();
+    };
+    let name = normalize(sourceName) || "SOURCE.ASM";
+    if (name.indexOf(".") < 0) name = normalize(name + ".ASM");
+    if (!hostFs.writeFile(name, new TextEncoder().encode(sourceText))) {
+      log("ASM", "Could not save " + name + " (locked or invalid name)", "error");
+      return null;
+    }
+    const outputName = normalize(name.replace(/\.[^.]*$/, "") + ".XEX");
+    const result = core.assembleToXex(sourceText, {
+      sourceName: name,
+      includeResolver: function (includeName) {
+        const base = String(includeName || "").replace(/\\/g, "/").split("/").pop();
+        const candidates = [includeName, base];
+        if (base.indexOf(".") < 0) candidates.push(base + ".INC", base + ".ASM");
+        for (const candidate of candidates) {
+          const data = hostFs.readFile(normalize(candidate));
+          if (data) return new TextDecoder().decode(data);
+        }
+        return null;
+      },
+    });
+    if (!result.ok) {
+      log("ASM", "Assemble failed: " + result.error, "error");
+      return result;
+    }
+    if (!hostFs.writeFile(outputName, result.bytes)) {
+      log("ASM", "Could not write " + outputName, "error");
+      return result;
+    }
+    const runText = result.runAddr === null ? "" : " RUN=$" + hex16(result.runAddr);
+    log("ASM", "Assembled " + outputName + " (" + result.bytes.length + " bytes)" + runText);
+    if (runAfter) runHostXex(outputName);
+    return result;
+  }
+
+  function readHostText(name) {
+    const hostFs = getHostFs();
+    const data = hostFs && hostFs.readFile(name);
+    return data ? new TextDecoder().decode(data) : null;
+  }
+
+  // ---------------------------------------------------------------------
+  // Boot.
+
+  function installScreenEvents() {
+    const canvas = state.canvas;
+    canvas.addEventListener("keydown", onScreenKeyDown);
+    canvas.addEventListener("keyup", onScreenKeyUp);
+    canvas.addEventListener("blur", onScreenBlur);
+    window.addEventListener("blur", onScreenBlur);
+    canvas.addEventListener("webglcontextlost", function (e) {
+      e.preventDefault();
+      if (state.app) state.app.pause();
+    });
+    canvas.addEventListener("webglcontextrestored", function () {
+      window.location.reload();
+    });
+    state.host.addEventListener("dragover", function (e) {
+      e.preventDefault();
+      state.host.classList.add("dragOver");
+    });
+    state.host.addEventListener("dragleave", function () {
+      state.host.classList.remove("dragOver");
+    });
+    state.host.addEventListener("drop", function (e) {
+      e.preventDefault();
+      state.host.classList.remove("dragOver");
+      const file = Array.from(e.dataTransfer.files || []).find(function (f) {
+        return [".atr", ".xex", ".zip"].includes(extensionOf(f.name));
+      });
+      if (file) {
+        mountDroppedFile(file).catch(function (err) {
+          log("MEDIA", "Drop failed: " + errorText(err, "unknown"), "error");
+        });
+      }
+    });
+    document.addEventListener("fullscreenchange", function () {
+      state.screenRect = null;
+    });
+  }
+
+  async function boot() {
+    state.crtEnabled = readStorage("a8e_crt_enabled") !== "false";
+    state.videoStandard =
+      normalizeVideoStandard(readUrlParam("a8e_video_standard")) ||
+      normalizeVideoStandard(readStorage("a8e_video_standard")) ||
+      "ntsc";
+    state.memoryExpansion =
+      normalizeMemoryExpansion(readUrlParam("a8e_memory_expansion")) ||
+      normalizeMemoryExpansion(readStorage("a8e_memory_expansion")) ||
+      "130xe-128k";
+    createScreen();
+    try {
+      state.app = await bootApp();
+    } catch (err) {
+      state.bootError = errorText(err, "Emulator could not start");
+      log("MACHINE", state.bootError, "error");
+      return;
+    }
+    const app = state.app;
+    state.canvas.classList.toggle("crtDisabled", !state.crtEnabled);
+    installScreenEvents();
+    log("MACHINE", "Emulator created (" + (state.useWorker ? "worker" : "main thread") + ", " +
+      state.videoStandard.toUpperCase() + ", " + state.memoryExpansion + ")");
+
+    if (window.A8ERomLibrary && window.A8ERomLibrary.createApi) {
+      romLibrary = window.A8ERomLibrary.createApi().create();
+      romLibraryReady = romLibrary.init().catch(function (err) {
+        log("ROM", "ROM storage unavailable: " + errorText(err, "unknown"), "warning");
+      });
+    }
+
+    if (typeof app.onDiskActivity === "function") {
+      app.onDiskActivity(function (activity) {
+        if (!activity) return;
+        const slot = activity.deviceSlot | 0;
+        if (slot < 0 || slot >= DRIVE_COUNT) return;
+        const operation = String(activity.operation || "access").toLowerCase();
+        state.driveActivity[slot] = {
+          write: operation === "write" || operation === "format",
+          until: performance.now() + ACTIVITY_MS,
+        };
+      });
+    }
+    if (typeof app.onDebugStateChange === "function") {
+      app.onDebugStateChange(function (debugState) {
+        state.debugState = debugState;
+        if (debugState && debugState.reason === "breakpoint") {
+          log("DEBUG", "Breakpoint hit at $" + hex16(debugState.pc), "warning");
+          refreshDebug();
+        }
+      });
+    }
+    const library = getLibrary();
+    if (library && typeof library.onChange === "function") library.onChange(refreshDriveNames);
+
+    if (window.A8EAutomation && typeof window.A8EAutomation.attach === "function") {
+      window.A8EAutomation.attach({
+        app: app,
+        canvas: state.canvas,
+        focusCanvas: focusScreen,
+        updateStatus: refreshDriveNames,
+      });
+    }
+    window.peek = function (address) {
+      return app.readMemory(address | 0) & 0xff;
+    };
+    window.addEventListener("beforeunload", function () {
+      if (app.dispose) app.dispose();
+    });
+
+    state.booted = true;
+    setInterval(refreshDriveNames, DRIVE_POLL_MS);
+    refreshQuickSnapshot();
+
+    const serverRoms = await Promise.all([
+      Util.fetchOptional("../ATARIXL.ROM"),
+      Util.fetchOptional("../ATARIBAS.ROM"),
+    ]);
+    try {
+      await romLibraryReady;
+      const osLoaded = await loadRomFromServerOrStorage("os", serverRoms[0]);
+      await loadRomFromServerOrStorage("basic", serverRoms[1]);
+      log("ROM", "OS " + (state.romSources.os || "missing") + ", BASIC " + (state.romSources.basic || "missing"),
+        osLoaded ? "info" : "warning");
+      await refreshStoredRomCount();
+      await initializeStartupMedia(osLoaded);
+    } catch (err) {
+      log("ROM", "Auto-load error: " + errorText(err, "unknown"), "error");
+    }
+    refreshDriveNames();
+  }
+
+  window.A8EDeckMachine = {
+    NATIVE_W: NATIVE_W,
+    NATIVE_H: NATIVE_H,
+    DRIVE_COUNT: DRIVE_COUNT,
+    MEMORY_OPTIONS: MEMORY_OPTIONS,
+    state: state,
+    setLogSink: setLogSink,
+    log: log,
+    hex16: hex16,
+    app: function () { return state.app; },
+    // Screen
+    layoutScreen: layoutScreen,
+    focusScreen: focusScreen,
+    toggleScreenFullscreen: toggleScreenFullscreen,
+    isScreenFullscreen: isScreenFullscreen,
+    // Machine
+    runPause: runPause,
+    powerCycle: powerCycle,
+    setCrtEnabled: setCrtEnabled,
+    setVideoStandard: setVideoStandard,
+    setMemoryExpansion: setMemoryExpansion,
+    virtualKey: virtualKey,
+    // Media
+    pickRom: pickRom,
+    clearStoredRoms: clearStoredRoms,
+    openDisk: openDisk,
+    unmountDrive: unmountDrive,
+    getDriveActivity: getDriveActivity,
+    // Library
+    listLibraryFiles: listLibraryFiles,
+    addLibraryFiles: addLibraryFiles,
+    mountLibraryFile: mountLibraryFile,
+    unmountLibraryFile: unmountLibraryFile,
+    deleteLibraryFile: deleteLibraryFile,
+    downloadLibraryFile: downloadLibraryFile,
+    // HostFS
+    listHostFiles: listHostFiles,
+    uploadHostFiles: uploadHostFiles,
+    downloadHostFile: downloadHostFile,
+    deleteHostFile: deleteHostFile,
+    runHostXex: runHostXex,
+    readHostText: readHostText,
+    // Assembler
+    assemble: assemble,
+    // Debugger
+    refreshDebug: refreshDebug,
+    debugStep: debugStep,
+    addBreakpoint: addBreakpoint,
+    setBreakpoints: setBreakpoints,
+    // Snapshots
+    quickSave: quickSave,
+    quickLoad: quickLoad,
+    exportSnapshot: exportSnapshot,
+    importSnapshot: importSnapshot,
+  };
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", boot);
+  } else {
+    boot();
+  }
+})();

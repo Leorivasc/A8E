@@ -3,7 +3,7 @@ const globals = require("globals");
 
 module.exports = [
   {
-    ignores: ["**/*.min.js"],
+    ignores: ["**/*.min.js", "js/external/**"],
   },
   js.configs.recommended,
   {
@@ -43,6 +43,38 @@ module.exports = [
       "yoda": ["error", "never"],
       "prefer-const": "error",
       "no-var": "error",
+    },
+  },
+  {
+    // Experimental Neon Deck page: p5.js global mode and the Neon Deck theme.
+    files: ["js/deck/**/*.js"],
+    languageOptions: {
+      globals: {
+        UI: "readonly",
+        push: "readonly",
+        pop: "readonly",
+        fill: "readonly",
+        stroke: "readonly",
+        noStroke: "readonly",
+        strokeWeight: "readonly",
+        rect: "readonly",
+        circle: "readonly",
+        line: "readonly",
+        text: "readonly",
+        textSize: "readonly",
+        textAlign: "readonly",
+        textWidth: "readonly",
+        color: "readonly",
+        frameRate: "readonly",
+        mouseX: "readonly",
+        mouseY: "readonly",
+        width: "readonly",
+        height: "readonly",
+        LEFT: "readonly",
+        RIGHT: "readonly",
+        CENTER: "readonly",
+        TOP: "readonly",
+      },
     },
   },
 ];

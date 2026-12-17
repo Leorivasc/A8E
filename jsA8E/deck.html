@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>jsA8E Neon Deck (experimental)</title>
+    <link rel="icon" href="data:," />
+    <style>
+      html,
+      body {
+        margin: 0;
+        min-height: 100%;
+        overflow: hidden;
+        background: #000a20;
+        color: #e2f6ef;
+        font-family: Inter, Arial, Helvetica, sans-serif;
+      }
+
+      #cnv {
+        position: relative;
+        margin: 11px auto;
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        overflow: hidden;
+      }
+
+      #cnv canvas {
+        display: block;
+      }
+
+      /* The emulator display is a DOM canvas laid over the p5 canvas. */
+      #deckScreenHost {
+        position: absolute;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        z-index: 1;
+        background: #000;
+        border-radius: 4px;
+      }
+
+      #deckScreenHost.dragOver {
+        outline: 2px dashed #ffff00;
+        outline-offset: -2px;
+      }
+
+      #deckScreenHost:fullscreen {
+        width: 100vw;
+        height: 100vh;
+        background: #000;
+      }
+
+      #screen {
+        image-rendering: pixelated;
+        background: #000;
+        outline: none;
+      }
+
+      #screen:focus-visible {
+        outline: 1px solid rgba(255, 255, 0, 0.6);
+      }
+
+      #screen.crtEnabled {
+        image-rendering: auto;
+        background: transparent;
+      }
+
+      #screen.crtEnabled.crtDisabled {
+        image-rendering: pixelated;
+      }
+    </style>
+  </head>
+  <body>
+    <main id="cnv" aria-label="jsA8E Neon Deck"></main>
+
+    <!-- jsA8E core: the same modules as index.html, without its DOM UI. -->
+    <script src="js/shared/util.js"></script>
+    <script src="js/render/palette.js"></script>
+    <script src="js/render/software.js"></script>
+    <script src="js/core/cpu_tables.js"></script>
+    <script src="js/core/assembler/shared.js"></script>
+    <script src="js/core/assembler/lexer.js"></script>
+    <script src="js/core/assembler/preprocessor.js"></script>
+    <script src="js/core/assembler/parser.js"></script>
+    <script src="js/core/assembler/object_writer.js"></script>
+    <script src="js/core/assembler/assembler.js"></script>
+    <script src="js/core/assembler_core.js"></script>
+    <script src="js/core/cpu.js"></script>
+    <script src="js/render/gl.js"></script>
+    <script src="js/core/disk_image.js"></script>
+    <script src="js/core/pokey_sio.js"></script>
+    <script src="js/core/pokey.js"></script>
+    <script src="js/audio/runtime.js"></script>
+    <script src="js/core/keys.js"></script>
+    <script src="js/core/input.js"></script>
+    <script src="js/core/hw.js"></script>
+    <script src="js/core/state.js"></script>
+    <script src="js/core/snapshot_codec.js"></script>
+    <script src="js/core/memory.js"></script>
+    <script src="js/core/io.js"></script>
+    <script src="js/core/playfield/renderer_base.js"></script>
+    <script src="js/core/playfield/mode_2_3.js"></script>
+    <script src="js/core/playfield/mode_4_5.js"></script>
+    <script src="js/core/playfield/mode_6_7.js"></script>
+    <script src="js/core/playfield/mode_8_f.js"></script>
+    <script src="js/core/playfield/renderer.js"></script>
+    <script src="js/core/playfield/playfield.js"></script>
+    <script src="js/core/antic.js"></script>
+    <script src="js/core/gtia.js"></script>
+    <script src="js/core/hostfs.js"></script>
+    <script src="js/core/atr_inspector.js"></script>
+    <script src="js/core/library_archive.js"></script>
+    <script src="js/core/library_package.js"></script>
+    <script src="js/core/disk_library.js"></script>
+    <script src="js/core/rom_library.js"></script>
+    <script src="js/core/hdevice.js"></script>
+    <script src="js/core/debugger.js"></script>
+    <script src="js/core/atari_support.js"></script>
+    <script src="js/core/atari_snapshot.js"></script>
+    <script src="js/core/atari.js"></script>
+    <script src="js/core/app_proxy.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/fflate@0.8.2/umd/index.js"></script>
+    <script src="js/app/automation/utils.js"></script>
+    <script src="js/app/automation/media.js"></script>
+    <script src="js/app/automation/artifacts.js"></script>
+    <script src="js/app/automation/xex.js"></script>
+    <script src="js/app/automation/build.js"></script>
+    <script src="js/app/automation_api.js"></script>
+
+    <!-- Neon Deck: p5.js (global mode) and the Neon Deck framework bundle. -->
+    <script src="js/external/p5/p5.js"></script>
+    <script src="js/deck/deck_conf.js"></script>
+    <script src="js/external/neon-deck/neon-deck.js"></script>
+
+    <!-- Deck page: emulator bridge, widgets, and panels. -->
+    <script src="js/deck/deck_machine.js"></script>
+    <script src="js/deck/deck_widgets.js"></script>
+    <script src="js/deck/deck_panels.js"></script>
+  </body>
+</html>
