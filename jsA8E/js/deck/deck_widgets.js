@@ -42,6 +42,7 @@
       this.h = options.h || 24;
       this.label = label;
       this.onClick = options.onClick || function () {};
+      this.onRelease = options.onRelease || null;
       this.isActive = options.isActive || null;
       this.isDisabled = options.isDisabled || null;
       this.getLabel = options.getLabel || null;
@@ -117,6 +118,7 @@
     }
 
     handleMouseReleased() {
+      if (this.pressed && this.onRelease) this.onRelease();
       this.pressed = false;
     }
   }
@@ -157,6 +159,7 @@
       this.scroll = 0;
       this.onSelect = options.onSelect || null;
       this.onActivate = options.onActivate || null;
+      this.mono = !!options.mono;
       this.lastPress = { key: null, time: 0 };
       this.getRowKey = options.getRowKey || function (row) { return row.key; };
     }
@@ -206,8 +209,13 @@
       return out;
     }
 
+    scrollToEnd() {
+      this.scroll = this.maxScroll();
+    }
+
     draw() {
       push();
+      if (this.mono) textFont("monospace");
       stroke(rgba(UI.line, 90));
       fill(rgba(UI.surface, 235));
       rect(this.x, this.y, this.w, this.h, 4);
@@ -524,6 +532,14 @@
       this.machine.virtualKey(active, def, null, "deckjoy:" + name);
     }
 
+    // Physical gamepad state from A8EGamepad (only changes are reported).
+    setGamepad(pad) {
+      if (this.dragging) return;
+      for (const name of ["up", "down", "left", "right", "fire"]) this.setInput(name, !!pad[name]);
+      const r = this.stick.r * 0.7;
+      this.offset = { x: ((pad.right ? 1 : 0) - (pad.left ? 1 : 0)) * r, y: ((pad.down ? 1 : 0) - (pad.up ? 1 : 0)) * r };
+    }
+
     updateDirections(dx, dy) {
       const r = this.stick.r;
       const len = Math.hypot(dx, dy);
@@ -598,6 +614,16 @@
     }
   }
 
+  // Text input that hides its value, for the remote sync password.
+  class PasswordInput extends window.DeckTextInput {
+    draw() {
+      const value = this.value;
+      this.value = "*".repeat(value.length);
+      super.draw();
+      this.value = value;
+    }
+  }
+
   window.A8EDeckWidgets = {
     rgba: rgba,
     fitText: fitText,
@@ -607,5 +633,6 @@
     A8EList: A8EList,
     AtariKeyboardWidget: AtariKeyboardWidget,
     JoystickWidget: JoystickWidget,
+    PasswordInput: PasswordInput,
   };
 })();

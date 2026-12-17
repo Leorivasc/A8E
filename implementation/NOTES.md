@@ -61,6 +61,45 @@
     - ESLint 9 was run from a temporary install outside the repo. The
       `js/deck/**` files have 0 problems. The 62 errors already in
       `js/app` and `js/core` are unchanged.
+  - Third pass, after the merge with main: added the interface items that
+    main brought to index.html.
+    - VBXE: a selector in MACHINE. It uses the same `a8e_vbxe` values and
+      the same `app.reset({ vbxe })` restart as ui.js. The screen footer
+      shows the active profile.
+    - PRINTER (P:) panel: `A8EPrinterPaper.attach(app)` feeds a monospaced
+      paper list. The panel has the 1025/1029/820 model selector (stored in
+      `a8e.printerModel`), and .TXT, .HTML, PRINT and CLEAR. The feed
+      shows a message on the first print. 1029 dot graphics show only as
+      text; .HTML and PRINT keep them.
+    - Physical gamepad: `A8EGamepad.install` drives the JOYSTICK widget
+      (`setGamepad`), so it uses the same key path as the on-screen stick.
+    - Console keys: HELP, START, SELECT, OPTION and RESET are in the SCREEN
+      panel footer. Each key is held while the mouse button is down
+      (`A8EButton` `onRelease`).
+    - REMOTE SYNC panel: `js/deck/deck_remote.js` has the logic of
+      `remote_sync_ui.js` without DOM: connect, sync, automatic mode, clean
+      up, forget, and reconnect with a remembered password. It reuses
+      `A8ERemoteWorkspace` and `A8ERemoteLibrary`, and the same
+      `a8e.remoteWorkspace.v1` settings, so the deck and index.html share
+      one remote state. The password field shows asterisks
+      (`PasswordInput`).
+    - `a8e_renderer=2d` forces the Canvas 2D path, as in index.html.
+    - The panel buttons and the layout preset moved from MACHINE to a new
+      PANELS column on the left. MACHINE is now 220 px high.
+    - `deck.html` also loads `gamepad.js`, `printer_paper.js`,
+      `remote_workspace.js` and `remote_library.js`. These modules have no
+      DOM, so the deck does not load `printer_ui.js`, `remote_sync_ui.js`
+      or `console_keys_ui.js`.
+    - Not ported: the Atari model color themes of index.html (the deck uses
+      the Neon Deck themes) and the LED sprite (the deck draws its own LEDs).
+    - Headless Chrome checks passed:
+      - START: CONSOL 7 -> 6 -> 7.
+      - Fake gamepad: left gives PORTA $FB; fire gives TRIG0 0, then 1.
+      - Printer: paper lines and model 820.
+      - VBXE: FX1.26 at $D640, and the selector follows the state.
+      - Remote sync: an unreachable server shows the error state.
+      - ESLint on `js/deck/**` has 0 problems.
+    - No test ran against a real WebDAV server.
   - Not yet covered: real OS/BASIC boot, library search/sort, the ATR
     editor, the mobile layout, and a Tauri drop test on a HiDPI screen.
 

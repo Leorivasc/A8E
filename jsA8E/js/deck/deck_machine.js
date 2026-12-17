@@ -42,6 +42,11 @@
     crtEnabled: true,
     videoStandard: "ntsc",
     memoryExpansion: "130xe-128k",
+    vbxe: "off",
+    renderer: "auto",
+    printerModel: "1025",
+    printerPaper: null,
+    printerVersion: 0,
     romSources: { os: null, basic: null },
     storedRomCount: 0,
     driveNames: new Array(DRIVE_COUNT).fill(""),
@@ -341,6 +346,8 @@
       keyboardMappingMode: "translated",
       videoStandard: state.videoStandard,
       memoryExpansion: state.memoryExpansion,
+      vbxe: vbxeConfig(state.vbxe),
+      renderer: state.renderer,
       pokeyTrace: false,
     }, workerOptions);
 
@@ -350,6 +357,8 @@
     }
 
     let gl = null;
+    // a8e_renderer=2d forces the Canvas 2D path, as in index.html.
+    const allowGl = state.renderer !== "2d";
     const glOptions = {
       alpha: true,
       antialias: false,
@@ -359,7 +368,7 @@
       preserveDrawingBuffer: false,
     };
     try {
-      gl = state.canvas.getContext("webgl2", glOptions) || state.canvas.getContext("webgl", glOptions);
+      gl = allowGl ? state.canvas.getContext("webgl2", glOptions) || state.canvas.getContext("webgl", glOptions) : null;
     } catch {
       gl = null;
     }
@@ -799,6 +808,103 @@
     writeStorage("a8e_video_standard", next);
     log("MACHINE", "Video standard " + next.toUpperCase() + ": reloading page");
     setTimeout(function () { window.location.reload(); }, 150);
+  }
+
+  // VBXE: the same preference strings and storage key as ui.js
+  // ("off" or "<profile>-d600" / "<profile>-d700").
+  const VBXE_OPTIONS = [
+    { label: "OFF", value: "off" },
+    { label: "FX1.20 D600", value: "fx1.20-d600" },
+    { label: "FX1.20 D700", value: "fx1.20-d700" },
+    { label: "FX1.24 D600", value: "fx1.24-d600" },
+    { label: "FX1.24 D700", value: "fx1.24-d700" },
+    { label: "FX1.26 D600", value: "fx1.26-d600" },
+    { label: "FX1.26 D700", value: "fx1.26-d700" },
+    { label: "FX1.26R D600", value: "fx1.26r-d600" },
+    { label: "FX1.26R D700", value: "fx1.26r-d700" },
+  ];
+
+  function normalizeVbxe(value) {
+    const text = String(value === undefined || value === null ? "" : value).trim().toLowerCase();
+    if (!text) return null;
+    const page = text.endsWith("-d700") || text === "d700" ? "-d700" : "-d600";
+    const profile = text.replace(/-d[67]00$/, "");
+    if (profile === "fx1.20" || profile === "fx120") return "fx1.20" + page;
+    if (profile === "fx1.24" || profile === "fx124") return "fx1.24" + page;
+    if (profile === "fx1.26r" || profile === "fx126r" || profile === "r") return "fx1.26r" + page;
+    if (profile === "fx1.26" || profile === "fx126" || text === "d600" || text === "d700") return "fx1.26" + page;
+    return "off";
+  }
+
+  function vbxeConfig(preference) {
+    if (preference === "off") return { enabled: false, profile: "off", page: 0xd640 };
+    return { enabled: true, profile: preference.slice(0, 6), page: preference.endsWith("-d700") ? 0xd740 : 0xd640 };
+  }
+
+  // A reset applies the new VBXE memory map cleanly, as in index.html.
+  function setVbxe(value) {
+    const next = normalizeVbxe(value) || "off";
+    if (next === state.vbxe) return;
+    state.vbxe = next;
+    writeStorage("a8e_vbxe", next);
+    if (state.app && typeof state.app.reset === "function") state.app.reset({ vbxe: vbxeConfig(next) });
+    log("MACHINE", "VBXE " + next.toUpperCase());
+  }
+
+  // ---------------------------------------------------------------------
+  // Printer (P:): the paper is fed by the app SIO device events.
+
+  function normalizePrinterModel(value) {
+    return value === "820" || value === "1029" ? value : "1025";
+  }
+
+  function setPrinterModel(value) {
+    state.printerModel = normalizePrinterModel(value);
+    writeStorage("a8e.printerModel", state.printerModel);
+    if (state.app && typeof state.app.setPrinterModel === "function") state.app.setPrinterModel(state.printerModel);
+  }
+
+  function installPrinter(app) {
+    if (!window.A8EPrinterPaper) return;
+    const paper = window.A8EPrinterPaper.attach(app);
+    if (!paper) return;
+    state.printerPaper = paper;
+    state.printerModel = normalizePrinterModel(readStorage("a8e.printerModel"));
+    if (typeof app.setPrinterModel === "function") app.setPrinterModel(state.printerModel);
+    let announced = false;
+    paper.onChange(function (lines) {
+      state.printerVersion++;
+      if (lines > 0 && !announced) log("PRINTER", "The Atari printed on P:. Open the PRINTER panel.");
+      announced = lines > 0;
+    });
+  }
+
+  function printerText() {
+    return state.printerPaper ? state.printerPaper.toText() : "";
+  }
+
+  function savePrinterPaper(format) {
+    const paper = state.printerPaper;
+    if (!paper) return;
+    const html = format === "html";
+    downloadBytes(new TextEncoder().encode(html ? paper.toHtml() : paper.toText()),
+      html ? "printer.html" : "printer.txt",
+      html ? "text/html;charset=utf-8" : "text/plain;charset=utf-8");
+  }
+
+  function printPrinterPaper() {
+    const paper = state.printerPaper;
+    const win = paper && window.open("", "_blank");
+    if (!win) return;
+    win.document.open();
+    win.document.write(paper.toHtml());
+    win.document.close();
+    win.focus();
+    win.print();
+  }
+
+  function clearPrinterPaper() {
+    if (state.printerPaper) state.printerPaper.clear();
   }
 
   function setMemoryExpansion(value) {
@@ -1336,6 +1442,12 @@
       normalizeMemoryExpansion(readUrlParam("a8e_memory_expansion")) ||
       normalizeMemoryExpansion(readStorage("a8e_memory_expansion")) ||
       "130xe-128k";
+    state.vbxe =
+      normalizeVbxe(readUrlParam("a8e_vbxe") || readUrlParam("vbxe")) ||
+      normalizeVbxe(readStorage("a8e_vbxe")) ||
+      "off";
+    writeStorage("a8e_vbxe", state.vbxe);
+    state.renderer = String(readUrlParam("a8e_renderer") || "").toLowerCase() === "2d" ? "2d" : "auto";
     createScreen();
     try {
       state.app = await bootApp();
@@ -1389,6 +1501,7 @@
         updateStatus: refreshDriveNames,
       });
     }
+    installPrinter(app);
     window.peek = function (address) {
       return app.readMemory(address | 0) & 0xff;
     };
@@ -1442,6 +1555,15 @@
     setCrtEnabled: setCrtEnabled,
     setVideoStandard: setVideoStandard,
     setMemoryExpansion: setMemoryExpansion,
+    VBXE_OPTIONS: VBXE_OPTIONS,
+    setVbxe: setVbxe,
+    // Printer
+    setPrinterModel: setPrinterModel,
+    printerText: printerText,
+    savePrinterPaper: savePrinterPaper,
+    printPrinterPaper: printPrinterPaper,
+    clearPrinterPaper: clearPrinterPaper,
+    getLibrary: getLibrary,
     virtualKey: virtualKey,
     // Media
     pickRom: pickRom,

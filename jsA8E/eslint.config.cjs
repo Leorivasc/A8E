@@ -64,6 +64,7 @@ module.exports = [
         textSize: "readonly",
         textAlign: "readonly",
         textWidth: "readonly",
+        textFont: "readonly",
         color: "readonly",
         frameRate: "readonly",
         mouseX: "readonly",

@@ -15,8 +15,10 @@
   1.26 configuration).
 - 2026-12-17 (branch `neon_deck`): experimental `jsA8E/deck.html` rebuilds
   this interface on Neon Deck (p5.js canvas panels) to test feasibility. It
-  is a separate page; `index.html` and `ui.js` are unchanged. Details and
-  limits are in `implementation/NOTES.md`.
+  is a separate page; `index.html` and `ui.js` are unchanged. It also
+  has the VBXE selector, the printer, the gamepad, the console keys and the
+  remote sync of index.html. Details and limits are in
+  `implementation/NOTES.md`.
 - 2026-11-07: physical gamepad support. `jsA8E/js/app/gamepad.js`
   (`window.A8EGamepad`, loaded before `ui.js`) polls `navigator.getGamepads()`
   once per animation frame while a pad is connected and reports the merged

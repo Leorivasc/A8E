@@ -201,10 +201,30 @@
   // -------------------------------------------------------------------
   // SCREEN: positions the DOM emulator canvas over the panel body.
 
+  // Console keys under the display, as the index.html console key bar:
+  // the key is held while the mouse button is down.
+  const CONSOLE_BAR = [
+    { label: "HELP", key: "F1", code: "F1", sdl: 282 },
+    { label: "START", key: "F4", code: "F4", sdl: 285 },
+    { label: "SELECT", key: "F3", code: "F3", sdl: 284 },
+    { label: "OPTION", key: "F2", code: "F2", sdl: 283 },
+    { label: "RESET", key: "F5", code: "F5", sdl: 286 },
+  ];
+
   class ScreenPanel extends ControlPanel {
     constructor() {
       super();
       this.rect = null;
+      this.consoleKeys = CONSOLE_BAR.map((def) => this.add(button(def.label, {
+        w: 46,
+        h: 13,
+        accent: def.label === "RESET" ? "pink" : "amber",
+        onClick: function () {
+          M.virtualKey(true, def, null, "consolekey:" + def.code);
+          M.focusScreen();
+        },
+        onRelease: function () { M.virtualKey(false, def, null, "consolekey:" + def.code); },
+      })));
     }
 
     fitToPanel(panel) {
@@ -218,6 +238,13 @@
       };
       this.footerY = panel.y + panel.h - 14;
       this.footerX = panel.x + 10;
+      // Right-aligned, clear of the resize handle in the corner.
+      let kx = panel.x + panel.w - 28 - CONSOLE_BAR.length * 50;
+      for (const key of this.consoleKeys) {
+        // The DOM display ends 18 px above the panel bottom.
+        key.moveTo(kx, panel.y + panel.h - 17);
+        kx += 50;
+      }
     }
 
     getMinPanelSize() {
@@ -236,11 +263,14 @@
       const a = app();
       const status = state.bootError ? "ERROR: " + state.bootError
         : !a ? "STARTING" : a.isRunning() ? "RUNNING" : a.isReady() ? "PAUSED" : "NEEDS OS AND BASIC ROM";
-      drawText(status + "  " + state.videoStandard.toUpperCase() + "  " + (state.useWorker ? "WORKER" : "MAIN THREAD"),
-        this.footerX + 250, this.footerY, { valign: CENTER, color: "muted" });
+      const vbxe = state.vbxe !== "off" ? "  VBXE " + state.vbxe.toUpperCase() : "";
+      drawText(status + "  " + state.videoStandard.toUpperCase() + "  " + (state.useWorker ? "WORKER" : "MAIN THREAD") + vbxe,
+        this.footerX + 250, this.footerY, { valign: CENTER, color: "muted", maxW: Math.max(40, this.consoleKeys[0].x - this.footerX - 260) });
+      for (const key of this.consoleKeys) key.draw();
     }
 
     handleMousePressed(mx, my) {
+      if (super.handleMousePressed(mx, my)) return true;
       if (!W.inside(this.rect, mx, my)) return false;
       M.focusScreen();
       return true;
@@ -281,6 +311,52 @@
 
   // -------------------------------------------------------------------
   // MACHINE: lifecycle, toggles, video, memory, and panel launcher.
+
+  // -------------------------------------------------------------------
+  // PANELS: layout preset and one button per optional panel.
+
+  const LAUNCHERS = [
+    ["KEYBOARD", "keyboard"], ["JOYSTICK", "joystick"], ["DISK LIBRARY", "library"],
+    ["HOSTFS", "hostfs"], ["ASSEMBLER", "assembler"], ["DEBUGGER", "debugger"],
+    ["SNAPSHOTS", "snapshots"], ["PRINTER", "printer"], ["REMOTE SYNC", "remote"],
+    ["DATA FEED", "feed"],
+  ];
+
+  class PanelsPanel extends ControlPanel {
+    constructor() {
+      super();
+      this.presetSelect = this.add(new window.DeckSelect(0, 0, 100, 22, [
+        { label: "EMULATION", value: "emulation" },
+        { label: "WORK", value: "work" },
+        { label: "DEVELOP", value: "development" },
+      ], storedPreset(), { onChange: applyLayoutPreset }));
+      this.launchers = LAUNCHERS.map((entry) => this.add(button(entry[0], {
+        w: 100,
+        h: 20,
+        accent: "amber",
+        tooltip: "Show or hide the " + entry[0] + " panel",
+        isActive: function () { return isPanelVisible(entry[1]); },
+        onClick: function () { togglePanel(entry[1]); },
+      })));
+    }
+
+    getMinPanelSize() {
+      return { w: 120, h: 330 };
+    }
+
+    layout() {
+      const w = this.w;
+      this.presetSelect.moveTo(this.x, this.y + 14);
+      this.presetSelect.w = w;
+      for (const b of this.launchers) b.w = w;
+      W.flowButtons(this.launchers, this.x, this.y + 58, w, 5);
+    }
+
+    drawContent() {
+      drawText("LAYOUT", this.x, this.y, { color: "muted" });
+      drawText("SHOW / HIDE", this.x, this.y + 44, { color: "muted" });
+    }
+  }
 
   class MachinePanel extends ControlPanel {
     constructor() {
@@ -351,24 +427,9 @@
       ], M.state.videoStandard, { onChange: M.setVideoStandard }));
       this.memorySelect = this.add(new window.DeckSelect(0, 0, 130, 22, M.MEMORY_OPTIONS,
         M.state.memoryExpansion, { onChange: M.setMemoryExpansion, maxVisible: 10 }));
-      const launchers = [
-        ["KEYBOARD", "keyboard"], ["JOYSTICK", "joystick"], ["LIBRARY", "library"],
-        ["HOSTFS", "hostfs"], ["ASSEMBLER", "assembler"], ["DEBUGGER", "debugger"],
-        ["SNAPSHOTS", "snapshots"], ["DATA FEED", "feed"],
-      ];
-      this.launchers = launchers.map((entry) => this.add(button(entry[0], {
-        w: 74,
-        h: 20,
-        accent: "amber",
-        tooltip: "Show or hide the " + entry[0] + " panel",
-        isActive: function () { return isPanelVisible(entry[1]); },
-        onClick: function () { togglePanel(entry[1]); },
-      })));
-      this.presetSelect = this.add(new window.DeckSelect(0, 0, 110, 20, [
-        { label: "EMULATION", value: "emulation" },
-        { label: "WORK", value: "work" },
-        { label: "DEVELOP", value: "development" },
-      ], storedPreset(), { onChange: applyLayoutPreset }));
+      // VBXE restarts the machine, as the index.html selector does.
+      this.vbxeSelect = this.add(new window.DeckSelect(0, 0, 130, 22, M.VBXE_OPTIONS,
+        M.state.vbxe, { onChange: M.setVbxe, maxVisible: 9 }));
     }
 
     getMinPanelSize() {
@@ -377,14 +438,13 @@
 
     layout() {
       this.runButton.moveTo(this.x, this.y);
-      let bottom = W.flowButtons([this.runButton].concat(this.toggles), this.x, this.y, this.w, 6);
+      const bottom = W.flowButtons([this.runButton].concat(this.toggles), this.x, this.y, this.w, 6);
       this.selectY = bottom + 10;
       this.videoSelect.moveTo(this.x + 44, this.selectY);
       this.memorySelect.moveTo(this.x + 44 + 90 + 54, this.selectY);
-      this.ledY = this.selectY + 38;
-      bottom = this.ledY + 18;
-      this.launchY = bottom;
-      W.flowButtons(this.launchers.concat([this.presetSelect]), this.x, bottom + 14, this.w, 6);
+      this.vbxeY = this.selectY + 30;
+      this.vbxeSelect.moveTo(this.x + 44, this.vbxeY);
+      this.ledY = this.vbxeY + 38;
     }
 
     drawContent() {
@@ -394,7 +454,9 @@
       drawLed(this.x + 5, this.ledY, a && a.isRunning() ? "on" : "off", "RUN");
       drawLed(this.x + 60, this.ledY, a && a.hasOsRom() ? "on" : "error", "OS ROM");
       drawLed(this.x + 135, this.ledY, a && a.hasBasicRom() ? "on" : "off", "BASIC ROM");
-      drawText("PANELS", this.x, this.launchY, { color: "muted" });
+      drawText("VBXE", this.x, this.vbxeY + 11, { valign: CENTER, color: "muted" });
+      // Follow changes made elsewhere (automation API, URL), as syncVbxeUi in ui.js.
+      if (!this.vbxeSelect.isOpen && this.vbxeSelect.value !== M.state.vbxe) this.vbxeSelect.value = M.state.vbxe;
     }
   }
 
@@ -1130,12 +1192,187 @@
   // Default layout: computed once from the window size; the user can move,
   // resize, show, and hide panels, and Neon Deck saves the result.
 
+  // -------------------------------------------------------------------
+  // PRINTER: the paper of the emulated P: printer (1025, 1029 or 820).
+
+  class PrinterPanel extends ControlPanel {
+    constructor() {
+      super();
+      this.modelSelect = this.add(new window.DeckSelect(0, 0, 124, 22, [
+        { label: "1025 (80 COL)", value: "1025" },
+        { label: "1029 (GRAPHICS)", value: "1029" },
+        { label: "820 (40 COL)", value: "820" },
+      ], M.state.printerModel, { onChange: M.setPrinterModel }));
+      const empty = function () { return !M.state.printerPaper || !M.printerText(); };
+      this.tools = [
+        this.modelSelect,
+        this.add(button(".TXT", { w: 40, isDisabled: empty, tooltip: "Save the paper as a text file", onClick: function () { M.savePrinterPaper("text"); } })),
+        this.add(button(".HTML", { w: 46, isDisabled: empty, tooltip: "Save the paper as an HTML page", onClick: function () { M.savePrinterPaper("html"); } })),
+        this.add(button("PRINT", { w: 44, isDisabled: empty, tooltip: "Print to paper or PDF", onClick: M.printPrinterPaper })),
+        this.add(button("CLEAR", {
+          w: 46,
+          accent: "pink",
+          isDisabled: empty,
+          tooltip: "Tear off the paper",
+          onClick: function () { confirmThen("CLEAR", "Tear off the printed paper?", M.clearPrinterPaper); },
+        })),
+      ];
+      this.paper = this.add(new W.A8EList({
+        columns: [{ key: "text", label: "", width: 1 }],
+        rowH: 13,
+        mono: true,
+        emptyText: "No output yet. LPRINT or any P: write prints here.",
+        getRowKey: function (row) { return row.index; },
+      }));
+      this.version = -1;
+      this.lineCount = 0;
+    }
+
+    getMinPanelSize() {
+      return { w: 320, h: 160 };
+    }
+
+    layout() {
+      const bottom = W.flowButtons(this.tools, this.x, this.y, this.w, 6);
+      this.infoY = bottom + 6;
+      this.paper.setBounds(this.x, bottom + 22, this.w, this.y + this.h - bottom - 22);
+    }
+
+    drawContent() {
+      // The stored model is read after boot, when this panel already exists.
+      if (!this.modelSelect.isOpen && this.modelSelect.value !== M.state.printerModel) {
+        this.modelSelect.value = M.state.printerModel;
+      }
+      if (this.version !== M.state.printerVersion) {
+        this.version = M.state.printerVersion;
+        const textValue = M.printerText();
+        const lines = textValue ? textValue.replace(/\n$/, "").split("\n") : [];
+        this.lineCount = lines.length;
+        this.paper.setRows(lines.map(function (line, index) { return { index: index, text: line }; }));
+        this.paper.scrollToEnd();
+      }
+      drawText(M.state.printerPaper ? this.lineCount + " LINES" : "PRINTER UNAVAILABLE", this.x, this.infoY, { color: "muted" });
+    }
+  }
+
+  // -------------------------------------------------------------------
+  // REMOTE SYNC: WebDAV workspace or library sync (deck_remote.js).
+
+  const REMOTE_LEDS = { off: "off", busy: "read", pending: "write", on: "on", error: "error" };
+
+  class RemotePanel extends ControlPanel {
+    constructor() {
+      super();
+      const R = window.A8EDeckRemote;
+      const settings = R.getSettings();
+      this.urlInput = this.add(new window.DeckTextInput(0, 0, 200, 22, settings.url, {
+        placeholder: "https://server/remote.php/dav/files/USER/A8E/",
+        maxLength: 300,
+      }));
+      this.userInput = this.add(new window.DeckTextInput(0, 0, 120, 22, settings.user, { placeholder: "USER", maxLength: 120 }));
+      this.passInput = this.add(new W.PasswordInput(0, 0, 120, 22, "", { placeholder: "APP PASSWORD", maxLength: 200 }));
+      this.scopeSelect = this.add(new window.DeckSelect(0, 0, 150, 22, [
+        { label: "MOUNTED DISKS", value: "workspace" },
+        { label: "WHOLE LIBRARY", value: "library" },
+      ], settings.scope, {}));
+      this.rememberBox = this.add(new window.DeckCheckbox(0, 0, "REMEMBER PASSWORD", settings.remember, { w: 140 }));
+      this.autoBox = this.add(new window.DeckCheckbox(0, 0, "AUTO SYNC", settings.auto, { w: 90 }));
+      const busy = function () { return R.isRunning(); };
+      this.tools = [
+        this.add(button("CONNECT", {
+          w: 62,
+          accent: "pink",
+          isDisabled: busy,
+          tooltip: "Test the WebDAV folder and start the first sync",
+          onClick: () => this.connect(),
+        })),
+        this.add(button("SYNC", {
+          w: 44,
+          isDisabled: function () { return !R.isConnected() || busy(); },
+          onClick: function () { R.runSync(); },
+        })),
+        this.add(button("CLEAN UP", {
+          w: 62,
+          tooltip: "Delete unused remote files older than 7 days",
+          isDisabled: function () { return !R.canCleanup(); },
+          onClick: function () {
+            confirmThen("CLEAN UP", "Delete remote files that no library entry references (only files older than 7 days)? The local library is not changed.", R.cleanup);
+          },
+        })),
+        this.add(button("FORGET", {
+          w: 54,
+          isDisabled: busy,
+          tooltip: "Disconnect and remove the stored settings",
+          onClick: () => {
+            confirmThen("FORGET", "Disconnect and remove the stored remote settings?", () => {
+              R.forget();
+              this.urlInput.setValue("");
+              this.userInput.setValue("");
+              this.passInput.setValue("");
+            });
+          },
+        })),
+      ];
+    }
+
+    connect() {
+      const R = window.A8EDeckRemote;
+      R.connect({
+        url: this.urlInput.getValue(),
+        user: String(this.userInput.getValue() || "").trim(),
+        pass: this.passInput.getValue(),
+        scope: this.scopeSelect.getValue(),
+        auto: this.autoBox.isChecked(),
+        remember: this.rememberBox.isChecked(),
+      }).then((ok) => {
+        if (ok) this.passInput.setValue("");
+      });
+    }
+
+    getMinPanelSize() {
+      return { w: 320, h: 230 };
+    }
+
+    layout() {
+      const x = this.x;
+      const w = this.w;
+      this.urlInput.moveTo(x + 40, this.y);
+      this.urlInput.w = w - 40;
+      const half = Math.floor((w - 46) / 2);
+      this.userInput.moveTo(x + 40, this.y + 28);
+      this.userInput.w = half;
+      this.passInput.moveTo(x + 46 + half, this.y + 28);
+      this.passInput.w = w - 46 - half;
+      this.scopeSelect.moveTo(x + 40, this.y + 56);
+      this.rememberBox.moveTo(x, this.y + 84);
+      this.autoBox.moveTo(x + 150, this.y + 84);
+      const bottom = W.flowButtons(this.tools, x, this.y + 112, w, 6);
+      this.ledY = bottom + 16;
+      this.statusY = bottom + 30;
+    }
+
+    drawContent() {
+      const R = window.A8EDeckRemote;
+      drawText("URL", this.x, this.y + 11, { valign: CENTER, color: "muted" });
+      drawText("LOGIN", this.x, this.y + 39, { valign: CENTER, color: "muted" });
+      drawText("SYNC", this.x, this.y + 67, { valign: CENTER, color: "muted" });
+      if (!R.isAvailable()) {
+        drawText("Remote sync scripts are not loaded.", this.x, this.ledY, { valign: CENTER, color: "pink" });
+        return;
+      }
+      const view = R.describe();
+      drawLed(this.x + 5, this.ledY, REMOTE_LEDS[view.led] || "off", "");
+      drawText(view.label, this.x + 16, this.ledY, { valign: CENTER, maxW: this.w - 16 });
+      drawText(R.getStatus(), this.x, this.statusY, { color: "muted", maxW: this.w });
+    }
+  }
+
   // Layout presets, as the Emulation / Work / Development schemes of
   // index.html. Each preset sets the position and the visibility of every panel.
   const LAYOUT_PRESETS = {
-    emulation: ["screen", "machine", "media", "feed"],
-    work: ["screen", "machine", "media", "feed", "library", "hostfs"],
-    development: ["screen", "machine", "media", "hostfs", "assembler", "debugger"],
+    emulation: ["screen", "machine", "panels", "media", "feed"],
+    work: ["screen", "machine", "panels", "media", "feed", "library", "hostfs"],
+    development: ["screen", "machine", "panels", "media", "hostfs", "assembler", "debugger"],
   };
   const PRESET_STORAGE_KEY = "a8e_deck_layout_preset";
 
@@ -1163,7 +1400,11 @@
     const lowY = 28 + screenH + gap;
     const lowH = Math.max(170, ch - lowY - 12);
     const keyboardW = Math.min(screenW - 200 - gap, 760);
-    const machineH = 300;
+    const machineH = 220;
+    // The left column: Neon Deck tools (ends at y=288), PANELS, SNAPSHOTS.
+    const panelsY = 298;
+    const panelsH = 340;
+    const snapY = panelsY + panelsH + gap;
     const mediaH = Math.max(260, Math.min(screenH - machineH - gap, 330));
     const leftW = Math.round(screenW * 0.55);
     const rightX = left + leftW + gap;
@@ -1172,7 +1413,8 @@
     const sideLowH = Math.max(120, ch - sideLowY - 12);
     const panels = [
       { key: "screen", x: left, y: 28, w: screenW, h: screenH, label: "ATARI 800 XL", accent: "line", minSize: { w: 300, h: 240 } },
-      { key: "machine", x: sideX, y: 28, w: sideW, h: machineH, label: "MACHINE", accent: "amber", minSize: { w: 260, h: 250 } },
+      { key: "machine", x: sideX, y: 28, w: sideW, h: machineH, label: "MACHINE", accent: "amber", minSize: { w: 260, h: 210 } },
+      { key: "panels", x: 18, y: panelsY, w: 132, h: panelsH, label: "PANELS", accent: "amber", minSize: { w: 120, h: 330 } },
       { key: "media", x: sideX, y: 28 + machineH + gap, w: sideW, h: mediaH, label: "MEDIA", accent: "pink", minSize: { w: 260, h: 260 } },
       { key: "keyboard", x: left, y: lowY, w: keyboardW, h: lowH, label: "KEYBOARD", accent: "line", minSize: { w: 420, h: 170 } },
       { key: "joystick", x: left + keyboardW + gap, y: lowY, w: 200, h: lowH, label: "JOYSTICK", accent: "pink", minSize: { w: 180, h: 120 } },
@@ -1184,7 +1426,9 @@
         : { key: "hostfs", x: rightX, y: lowY, w: rightW, h: lowH, label: "HOSTFS (H:)", accent: "amber", minSize: { w: 300, h: 160 } },
       { key: "assembler", x: left, y: lowY, w: leftW, h: lowH, label: "ASSEMBLER", accent: "line", minSize: { w: 320, h: 200 } },
       { key: "debugger", x: rightX, y: lowY, w: rightW, h: lowH, label: "DEBUGGER", accent: "pink", minSize: { w: 300, h: 200 } },
-      { key: "snapshots", x: 18, y: 300, w: 132, h: 200, label: "SNAPSHOTS", accent: "amber", minSize: { w: 120, h: 160 } },
+      { key: "snapshots", x: 18, y: snapY, w: 132, h: Math.max(160, Math.min(220, ch - snapY - 12)), label: "SNAPSHOTS", accent: "amber", minSize: { w: 120, h: 160 } },
+      { key: "printer", x: rightX, y: lowY, w: rightW, h: lowH, label: "PRINTER (P:)", accent: "line", minSize: { w: 320, h: 160 } },
+      { key: "remote", x: sideX, y: lowY, w: sideW, h: Math.max(240, lowH), label: "REMOTE SYNC (WEBDAV)", accent: "pink", minSize: { w: 320, h: 230 } },
     ];
     const visible = new Set(LAYOUT_PRESETS[name]);
     for (const panel of panels) panel.visible = visible.has(panel.key);
@@ -1232,18 +1476,36 @@
     assemblerPanel = new AssemblerPanel();
     libraryPanel = new LibraryPanel();
     M.setDropResolver(resolveDrop);
+    const joystick = new W.JoystickWidget(M);
+    // Physical gamepads drive the same joystick path as the on-screen stick.
+    if (window.A8EGamepad) {
+      window.A8EGamepad.install(function (pad) { joystick.setGamepad(pad); });
+    }
+    // Remote sync needs the disk library, so it starts after the boot.
+    const remoteStart = setInterval(function () {
+      if (!M.state.booted && !M.state.bootError) return;
+      clearInterval(remoteStart);
+      if (window.A8EDeckRemote && M.state.booted) {
+        window.A8EDeckRemote.install(function (message) {
+          return window.NeonDeck.confirm({ title: "REMOTE MERGE", message: message, confirmLabel: "MERGE" });
+        });
+      }
+    }, 500);
     const panelWidgets = {
       screen: screenPanel,
       machine: new MachinePanel(),
+      panels: new PanelsPanel(),
       media: new MediaPanel(),
       keyboard: new WidgetPanel(new W.AtariKeyboardWidget(M)),
-      joystick: new WidgetPanel(new W.JoystickWidget(M)),
+      joystick: new WidgetPanel(joystick),
       feed: new FeedPanel(),
       library: libraryPanel,
       hostfs: new HostFsPanel(),
       assembler: assemblerPanel,
       debugger: new DebuggerPanel(),
       snapshots: new SnapshotPanel(),
+      printer: new PrinterPanel(),
+      remote: new RemotePanel(),
     };
     return Object.keys(panelWidgets).map(function (key) {
       return { key: key, widget: panelWidgets[key] };
