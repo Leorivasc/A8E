@@ -121,6 +121,8 @@
     - Headless Chrome check with a synthetic ROM (VBI NMI increments RTCLOK):
       NTSC 1.80 MHz = 100.5 %, 59.9-60.2 VBI/s, 0.55 MIPS; turbo 7.2 MHz,
       402 %; pause decays to 0. ESLint on `js/deck/**` has 0 problems.
+  - Full design, file map, fixes, test method and the port guide for the
+    sibling projects: `implementation/neon_deck.md`.
   - Not yet covered: real OS/BASIC boot, library search/sort, the ATR
     editor, the mobile layout, and a Tauri drop test on a HiDPI screen.
 
