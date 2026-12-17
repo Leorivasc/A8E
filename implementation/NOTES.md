@@ -100,6 +100,27 @@
       - Remote sync: an unreachable server shows the error state.
       - ESLint on `js/deck/**` has 0 problems.
     - No test ran against a real WebDAV server.
+  - Fourth pass: TELEMETRY panel (deck only, display only).
+    - `js/deck/deck_telemetry.js` (`window.A8EDeckTelemetry`) samples every
+      250 ms, only while the panel draws: `getCounters()`, `getBankState()`
+      and `readRange(0, $300)`. It only reads; it never writes to the machine.
+    - CPU MHz and MIPS come from the cycle and instruction counter deltas.
+      Speed % uses the real clock (PAL 1.773447 MHz, NTSC 1.78979 MHz).
+      VBI/s comes from RTCLOK ($12-$14). A reset moves the counters back;
+      that step is skipped.
+    - RAM values: OS free = MEMTOP ($2E5) - MEMLO ($2E7). BASIC free =
+      MEMTOP - $90, only when PORTB enables BASIC. The register line shows
+      PORTB, SDMCTL, CHBAS, STICK0, STRIG0, RTCLOK, the XE bank, and the
+      ATRACT ($4D) bit 7 LED.
+    - Host JS heap uses `performance.memory` (Chromium and WebView2 only).
+    - Gauges are Neon Deck widgets: `DeckNeedleDial` (speed %, MHz),
+      `DeckProgressBar` (RAM, heap) and `DeckLedIndicator` (RUN, TURBO,
+      AUDIO, BASIC, VBXE, ATTRACT). The 30 s speed trace is drawn in p5.
+    - The EMULATION preset shows TELEMETRY in place of DATA FEED. PANELS has
+      a TELEMETRY button; the launcher buttons are 18 px high so 11 fit.
+    - Headless Chrome check with a synthetic ROM (VBI NMI increments RTCLOK):
+      NTSC 1.80 MHz = 100.5 %, 59.9-60.2 VBI/s, 0.55 MIPS; turbo 7.2 MHz,
+      402 %; pause decays to 0. ESLint on `js/deck/**` has 0 problems.
   - Not yet covered: real OS/BASIC boot, library search/sort, the ATR
     editor, the mobile layout, and a Tauri drop test on a HiDPI screen.
 

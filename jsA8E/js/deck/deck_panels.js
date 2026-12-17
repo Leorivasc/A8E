@@ -319,7 +319,7 @@
     ["KEYBOARD", "keyboard"], ["JOYSTICK", "joystick"], ["DISK LIBRARY", "library"],
     ["HOSTFS", "hostfs"], ["ASSEMBLER", "assembler"], ["DEBUGGER", "debugger"],
     ["SNAPSHOTS", "snapshots"], ["PRINTER", "printer"], ["REMOTE SYNC", "remote"],
-    ["DATA FEED", "feed"],
+    ["DATA FEED", "feed"], ["TELEMETRY", "telemetry"],
   ];
 
   class PanelsPanel extends ControlPanel {
@@ -332,7 +332,7 @@
       ], storedPreset(), { onChange: applyLayoutPreset }));
       this.launchers = LAUNCHERS.map((entry) => this.add(button(entry[0], {
         w: 100,
-        h: 20,
+        h: 18,
         accent: "amber",
         tooltip: "Show or hide the " + entry[0] + " panel",
         isActive: function () { return isPanelVisible(entry[1]); },
@@ -349,7 +349,7 @@
       this.presetSelect.moveTo(this.x, this.y + 14);
       this.presetSelect.w = w;
       for (const b of this.launchers) b.w = w;
-      W.flowButtons(this.launchers, this.x, this.y + 58, w, 5);
+      W.flowButtons(this.launchers, this.x, this.y + 58, w, 4);
     }
 
     drawContent() {
@@ -1367,10 +1367,184 @@
     }
   }
 
+  // -------------------------------------------------------------------
+  // TELEMETRY: live machine values on Neon Deck gauges. Display only.
+
+  function hex(value, digits) {
+    return "$" + (value >>> 0).toString(16).toUpperCase().padStart(digits, "0");
+  }
+
+  function kb(bytes) {
+    return (bytes / 1024).toFixed(1) + "K";
+  }
+
+  // The heap limit can pass 2 GB, so no "| 0" here (see formatSize).
+  function mb(bytes) {
+    return (bytes / (1024 * 1024)).toFixed(1) + " MB";
+  }
+
+  // Speed history, 0-200 % of the real clock, with the 100 % line dashed.
+  function drawSpeedTrace(history, x, y, w, h, online) {
+    const yOf = function (pct) {
+      return y + h - 2 - (Math.min(200, Math.max(0, pct)) / 200) * (h - 4);
+    };
+    push();
+    noStroke();
+    fill(rgba(UI.field, 235));
+    rect(x, y, w, h, 4);
+    stroke(rgba(UI.line, 26));
+    strokeWeight(1);
+    for (let i = 1; i < 12; i++) line(x + (w * i) / 12, y + 2, x + (w * i) / 12, y + h - 2);
+    for (let i = 1; i < 4; i++) line(x + 2, y + (h * i) / 4, x + w - 2, y + (h * i) / 4);
+    stroke(rgba(UI.amber, 140));
+    for (let dx = 2; dx < w - 2; dx += 8) line(x + dx, yOf(100), x + Math.min(w - 2, dx + 4), yOf(100));
+    noStroke();
+    fill(rgba(UI.muted));
+    textSize(9);
+    textAlign(LEFT, TOP);
+    text("SPEED % / 30 S", x + 4, y + 3);
+    if (!online || history.length < 2) {
+      if (Math.floor(frameCount / 15) % 2 === 0) {
+        fill(rgba(UI.pink));
+        textSize(12);
+        textAlign(CENTER, CENTER);
+        text(online ? "SYNCING" : "NO SIGNAL", x + w / 2, y + h / 2);
+      }
+      pop();
+      return;
+    }
+    const step = (w - 4) / (window.A8EDeckTelemetry.HISTORY - 1);
+    const x0 = x + w - 2 - (history.length - 1) * step;
+    noStroke();
+    fill(rgba(UI.line, 36));
+    beginShape();
+    vertex(x0, y + h - 2);
+    history.forEach(function (pct, i) { vertex(x0 + i * step, yOf(pct)); });
+    vertex(x + w - 2, y + h - 2);
+    endShape(CLOSE);
+    noFill();
+    for (const pass of [[6, 50], [1.5, 255]]) {
+      stroke(rgba(UI.line, pass[1]));
+      strokeWeight(pass[0]);
+      beginShape();
+      history.forEach(function (pct, i) { vertex(x0 + i * step, yOf(pct)); });
+      endShape();
+    }
+    noStroke();
+    fill(rgba(UI.pink));
+    circle(x + w - 2, yOf(history[history.length - 1]), 6);
+    pop();
+  }
+
+  class TelemetryPanel extends ControlPanel {
+    constructor() {
+      super();
+      const Dial = window.DeckNeedleDial;
+      const Bar = window.DeckProgressBar;
+      // Pink: slow, line: real speed, amber: turbo.
+      const speedZones = [{ limit: 0.45, color: "pink" }, { limit: 0.55, color: "line" }, { limit: 1, color: "amber" }];
+      this.speedDial = this.add(new Dial(0, 0, 150, 88, 0, { min: 0, max: 200, label: "SPEED %", zones: speedZones }));
+      this.clockDial = this.add(new Dial(0, 0, 150, 88, 0, { min: 0, max: 4, decimals: 2, label: "CPU MHZ", zones: speedZones }));
+      const freeZones = [{ limit: 0.15, color: "pink" }, { limit: 0.4, color: "amber" }, { limit: 1, color: "line" }];
+      const usedZones = [{ limit: 0.6, color: "line" }, { limit: 0.85, color: "amber" }, { limit: 1, color: "pink" }];
+      const barOpts = function (zones) { return { min: 0, max: 1, showValue: false, zones: zones }; };
+      this.bars = [
+        this.add(new Bar(0, 0, 100, 6, 0, barOpts(freeZones))),
+        this.add(new Bar(0, 0, 100, 6, 0, barOpts(freeZones))),
+        this.add(new Bar(0, 0, 100, 6, 0, barOpts(usedZones))),
+      ];
+      this.barText = ["", "", ""];
+      const Led = window.DeckLedIndicator;
+      this.leds = ["RUN", "TURBO", "AUDIO", "BASIC", "VBXE", "ATTRACT"].map((label) => {
+        return this.add(new Led(0, 0, 12, { label: label, pulse: label === "ATTRACT" }));
+      });
+    }
+
+    getMinPanelSize() {
+      return { w: 300, h: 340 };
+    }
+
+    // Fixed rows: dials 88, readout 18, bars 3 x 28, LEDs 34, registers 28.
+    layout() {
+      const x = this.x;
+      const w = this.w;
+      const half = Math.floor(w / 2);
+      this.speedDial.moveTo(x, this.y);
+      this.speedDial.w = half;
+      this.clockDial.moveTo(x + half, this.y);
+      this.clockDial.w = w - half;
+      this.readoutY = this.y + 92;
+      this.traceY = this.y + 110;
+      this.traceH = Math.max(32, this.h - 110 - 84 - 34 - 28 - 12);
+      const barsY = this.traceY + this.traceH + 8;
+      this.barY = this.bars.map((bar, i) => {
+        const rowY = barsY + i * 28;
+        bar.moveTo(x + 4, rowY + 14);
+        bar.w = w - 8;
+        return rowY;
+      });
+      const ledY = barsY + 84;
+      const slot = w / this.leds.length;
+      this.leds.forEach((led, i) => led.moveTo(Math.round(x + slot * i + slot / 2 - 6), ledY));
+      this.regsY = ledY + 34;
+    }
+
+    update(data) {
+      const a = app();
+      this.speedDial.setValue(data.online ? data.speedPct : 0);
+      this.clockDial.setValue(data.online ? data.mhz : 0);
+      const ratio = function (part, whole) { return whole > 0 ? part / whole : 0; };
+      this.bars[0].setValue(ratio(data.osFree, data.osTotal));
+      this.barText[0] = "OS FREE  " + kb(data.osFree) + " / " + kb(data.osTotal);
+      const basicOn = data.basicFree >= 0;
+      this.bars[1].setValue(basicOn ? ratio(data.basicFree, data.osTotal) : 0);
+      this.barText[1] = basicOn ? "BASIC FREE  " + kb(data.basicFree) : "BASIC FREE  ROM OFF";
+      const heap = data.heap;
+      this.bars[2].setValue(heap ? ratio(heap.used, heap.limit) : 0);
+      this.barText[2] = heap ? "HOST JS HEAP  " + mb(heap.used) + " / " + mb(heap.limit) : "HOST JS HEAP  N/A";
+      const flags = [
+        appFlag("isRunning") ? 1 : 0,
+        appFlag("getTurbo") ? 2 : 0,
+        appFlag("getAudioEnabled") ? 1 : 0,
+        basicOn ? 1 : 0,
+        M.state.vbxe !== "off" ? 2 : 0,
+        data.attract ? 3 : 0,
+      ];
+      this.leds.forEach((led, i) => led.setValue(a && data.online ? flags[i] : 0));
+    }
+
+    drawContent() {
+      const data = window.A8EDeckTelemetry.sample();
+      this.update(data);
+      const readout = data.online
+        ? data.standard.toUpperCase() + "  " + data.vbiHz.toFixed(1) + " VBI/S  " + data.mips.toFixed(2) + " MIPS  DECK " + Math.round(frameRate()) + " FPS"
+        : "MACHINE OFFLINE";
+      drawText(readout, this.x + this.w / 2, this.readoutY, { align: CENTER, color: data.online ? "line" : "pink", maxW: this.w });
+      drawSpeedTrace(data.history, this.x, this.traceY, this.w, this.traceH, data.online);
+      this.barY.forEach((rowY, i) => drawText(this.barText[i], this.x, rowY, { color: "muted", maxW: this.w }));
+      const r = data.regs;
+      if (!r) return;
+      const bank = data.bank && data.bank.memoryExpansion;
+      const lines = [
+        "PORTB " + hex(r.portB, 2) + "  DMACTL " + hex(r.dmactl, 2) + "  CHBAS " + hex(r.chbas, 2) +
+          (bank && bank.enabled ? "  BANK " + bank.currentBank + "/" + bank.bankCount : ""),
+        "STICK0 " + hex(r.stick, 1) + "  STRIG0 " + r.trig + "  RTCLOK " + hex(r.rtclok, 6),
+      ];
+      push();
+      textFont("monospace");
+      noStroke();
+      fill(rgba(UI.amber));
+      textSize(10);
+      textAlign(LEFT, TOP);
+      lines.forEach((value, i) => text(W.fitText(value, this.w), this.x, this.regsY + i * 13));
+      pop();
+    }
+  }
+
   // Layout presets, as the Emulation / Work / Development schemes of
   // index.html. Each preset sets the position and the visibility of every panel.
   const LAYOUT_PRESETS = {
-    emulation: ["screen", "machine", "panels", "media", "feed"],
+    emulation: ["screen", "machine", "panels", "media", "telemetry"],
     work: ["screen", "machine", "panels", "media", "feed", "library", "hostfs"],
     development: ["screen", "machine", "panels", "media", "hostfs", "assembler", "debugger"],
   };
@@ -1428,6 +1602,8 @@
       { key: "debugger", x: rightX, y: lowY, w: rightW, h: lowH, label: "DEBUGGER", accent: "pink", minSize: { w: 300, h: 200 } },
       { key: "snapshots", x: 18, y: snapY, w: 132, h: Math.max(160, Math.min(220, ch - snapY - 12)), label: "SNAPSHOTS", accent: "amber", minSize: { w: 120, h: 160 } },
       { key: "printer", x: rightX, y: lowY, w: rightW, h: lowH, label: "PRINTER (P:)", accent: "line", minSize: { w: 320, h: 160 } },
+      // EMULATION shows TELEMETRY in place of the DATA FEED.
+      { key: "telemetry", x: sideX, y: sideLowY, w: sideW, h: Math.max(340, sideLowH), label: "TELEMETRY", accent: "line", minSize: { w: 300, h: 340 } },
       { key: "remote", x: sideX, y: lowY, w: sideW, h: Math.max(240, lowH), label: "REMOTE SYNC (WEBDAV)", accent: "pink", minSize: { w: 320, h: 230 } },
     ];
     const visible = new Set(LAYOUT_PRESETS[name]);
@@ -1506,6 +1682,7 @@
       snapshots: new SnapshotPanel(),
       printer: new PrinterPanel(),
       remote: new RemotePanel(),
+      telemetry: new TelemetryPanel(),
     };
     return Object.keys(panelWidgets).map(function (key) {
       return { key: key, widget: panelWidgets[key] };

@@ -17,7 +17,8 @@
   this interface on Neon Deck (p5.js canvas panels) to test feasibility. It
   is a separate page; `index.html` and `ui.js` are unchanged. It also
   has the VBXE selector, the printer, the gamepad, the console keys and the
-  remote sync of index.html. Details and limits are in
+  remote sync of index.html, plus a deck-only TELEMETRY panel (speed, CPU
+  MHz, VBI rate, free RAM, host heap). Details and limits are in
   `implementation/NOTES.md`.
 - 2026-11-07: physical gamepad support. `jsA8E/js/app/gamepad.js`
   (`window.A8EGamepad`, loaded before `ui.js`) polls `navigator.getGamepads()`
