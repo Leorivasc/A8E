@@ -51,10 +51,10 @@ async function main() {
     assert.ok(box.textY + box.lines.length * box.lineH <= bottom, "the text ends at " + (box.textY + box.lines.length * box.lineH) + ", the panel at " + bottom);
     box.widths.forEach(function (w, i) { assert.ok(w <= box.bodyW, "line not cut: " + box.lines[i] + " (" + Math.round(w) + " > " + box.bodyW + ")"); });
 
-    // In a short window (the smallest canvas, 1100 x 700) the left column has no room for
-    // SNAPSHOTS under PANELS: each preset must still put it inside the canvas.
+    // In a short window (1100 x 700) the canvas has its minimum size and the page scrolls:
+    // each preset must still put SNAPSHOTS inside the canvas.
     await deck.page("Emulation.setDeviceMetricsOverride", { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false });
-    await deck.waitFor("window.innerHeight === 700 && height === 700", "the short canvas");
+    await deck.waitFor("window.innerHeight === 700 && height === A8EDeckLayout.MIN_CANVAS.h", "the minimum canvas");
     for (const preset of ["development", "emulation", "work"]) {
       await deck.evaluate("DeckAppMainLoop.panelWidgets.find(function (e) { return e.key === 'panels'; }).widget.presetSelect.setValue('" + preset + "'); true");
       const rect = await deck.evaluate("(function () { var p = DeckAppMainLoop.layoutManager.getPanel('snapshots'); return { x: p.x, y: p.y, w: p.w, h: p.h, cw: width, ch: height }; })()");

@@ -1589,88 +1589,27 @@
     }
   }
 
-  // Layout presets, as the Emulation / Work / Development schemes of
-  // index.html. Each preset sets the position and the visibility of every panel.
-  const LAYOUT_PRESETS = {
-    emulation: ["screen", "machine", "panels", "media", "telemetry"],
-    work: ["screen", "machine", "panels", "media", "feed", "library", "hostfs"],
-    development: ["screen", "machine", "panels", "media", "hostfs", "assembler", "debugger"],
-  };
+  // Layout presets (js/deck/deck_layout.js), as the Emulation / Work /
+  // Development schemes of index.html.
+  const Layout = window.A8EDeckLayout;
   const PRESET_STORAGE_KEY = "a8e_deck_layout_preset";
 
   function storedPreset() {
     try {
       const value = window.localStorage.getItem(PRESET_STORAGE_KEY);
-      return Object.prototype.hasOwnProperty.call(LAYOUT_PRESETS, value) ? value : "work";
+      return Layout.isPreset(value) ? value : "work";
     } catch {
       return "work";
     }
   }
 
   function defaultPanels(preset) {
-    const name = LAYOUT_PRESETS[preset] ? preset : "work";
-    const cw = Math.max(1100, window.innerWidth - 44);
-    const ch = Math.max(700, window.innerHeight - 44);
-    const gap = 10;
-    const left = 160;
-    const sideW = 330;
-    const sideX = cw - sideW - 18;
-    const screenW = sideX - gap - left;
-    const fitH = Math.round((screenW - 12) / 1.4 + 42);
-    // EMULATION gives the screen the full height; the others keep a tool row.
-    const screenH = Math.min(fitH, name === "emulation" ? ch - 40 : Math.round(ch * 0.66));
-    const lowY = 28 + screenH + gap;
-    const lowH = Math.max(170, ch - lowY - 12);
-    const keyboardW = Math.min(screenW - 200 - gap, 760);
-    const machineH = 220;
-    // The left column: Neon Deck tools (ends at y=288), PANELS, SNAPSHOTS.
-    const panelsY = 298;
-    const panelsH = 340;
-    const snapY = panelsY + panelsH + gap;
-    const mediaH = Math.max(260, Math.min(screenH - machineH - gap, 330));
-    const leftW = Math.round(screenW * 0.55);
-    const rightX = left + leftW + gap;
-    const rightW = screenW - leftW - gap;
-    const sideLowY = name === "emulation" ? 28 + machineH + gap + mediaH + gap : lowY;
-    const sideLowH = Math.max(120, ch - sideLowY - 12);
-    // SNAPSHOTS goes under PANELS when the left column has room for it. In a short window
-    // it goes to the right end of the low row (it opens on top there), and never below the
-    // canvas (in EMULATION the low row can be below the screen).
-    const snapW = 132;
-    const leftColumnFits = snapY + 160 + 12 <= ch;
-    const snapH = leftColumnFits ? Math.min(220, ch - snapY - 12) : Math.max(160, Math.min(220, lowH));
-    const snap = leftColumnFits
-      ? { x: 18, y: snapY }
-      : { x: left + screenW - snapW, y: Math.min(lowY, ch - 12 - snapH) };
-    const panels = [
-      { key: "screen", x: left, y: 28, w: screenW, h: screenH, label: "ATARI 800 XL", accent: "line", minSize: { w: 300, h: 240 } },
-      { key: "machine", x: sideX, y: 28, w: sideW, h: machineH, label: "MACHINE", accent: "amber", minSize: { w: 260, h: 210 } },
-      { key: "panels", x: 18, y: panelsY, w: 132, h: panelsH, label: "PANELS", accent: "amber", minSize: { w: 120, h: 330 } },
-      { key: "media", x: sideX, y: 28 + machineH + gap, w: sideW, h: mediaH, label: "MEDIA", accent: "pink", minSize: { w: 260, h: 260 } },
-      { key: "keyboard", x: left, y: lowY, w: keyboardW, h: lowH, label: "KEYBOARD", accent: "line", minSize: { w: 420, h: 170 } },
-      { key: "joystick", x: left + keyboardW + gap, y: lowY, w: 200, h: lowH, label: "JOYSTICK", accent: "pink", minSize: { w: 180, h: 120 } },
-      { key: "feed", x: sideX, y: sideLowY, w: sideW, h: sideLowH, label: "DATA FEED", accent: "line", minSize: { w: 220, h: 120 } },
-      { key: "library", x: left, y: lowY, w: leftW, h: lowH, label: "DISK LIBRARY", accent: "amber", minSize: { w: 360, h: 200 } },
-      // DEVELOPMENT puts H: in the side column, next to the assembler.
-      name === "development"
-        ? { key: "hostfs", x: sideX, y: lowY, w: sideW, h: lowH, label: "HOSTFS (H:)", accent: "amber", minSize: { w: 300, h: 160 } }
-        : { key: "hostfs", x: rightX, y: lowY, w: rightW, h: lowH, label: "HOSTFS (H:)", accent: "amber", minSize: { w: 300, h: 160 } },
-      { key: "assembler", x: left, y: lowY, w: leftW, h: lowH, label: "ASSEMBLER", accent: "line", minSize: { w: 320, h: 200 } },
-      { key: "debugger", x: rightX, y: lowY, w: rightW, h: lowH, label: "DEBUGGER", accent: "pink", minSize: { w: 300, h: 200 } },
-      { key: "snapshots", x: snap.x, y: snap.y, w: snapW, h: snapH, label: "SNAPSHOTS", accent: "amber", minSize: { w: 120, h: 160 } },
-      { key: "printer", x: rightX, y: lowY, w: rightW, h: lowH, label: "PRINTER (P:)", accent: "line", minSize: { w: 320, h: 160 } },
-      // EMULATION shows TELEMETRY in place of the DATA FEED.
-      { key: "telemetry", x: sideX, y: sideLowY, w: sideW, h: Math.max(340, sideLowH), label: "TELEMETRY", accent: "line", minSize: { w: 300, h: 340 } },
-      { key: "remote", x: sideX, y: lowY, w: sideW, h: Math.max(240, lowH), label: "REMOTE SYNC (WEBDAV)", accent: "pink", minSize: { w: 320, h: 230 } },
-    ];
-    const visible = new Set(LAYOUT_PRESETS[name]);
-    for (const panel of panels) panel.visible = visible.has(panel.key);
-    return panels;
+    return Layout.defaultPanels(preset, window.innerWidth, window.innerHeight);
   }
 
   function applyLayoutPreset(name) {
     const d = deck();
-    if (!d.layoutManager || !LAYOUT_PRESETS[name]) return;
+    if (!d.layoutManager || !Layout.isPreset(name)) return;
     d.layoutManager.applyPanelLayout(defaultPanels(name));
     d.syncPanelBoundComponents();
     d.saveLayoutState();
@@ -1751,10 +1690,10 @@
   deck().configure({
     title: "jsA8E NEON DECK",
     subtitleX: 190,
-    minCanvasWidth: 1100,
-    minCanvasHeight: 700,
-    canvasMarginX: 24,
-    canvasMarginY: 24,
+    minCanvasWidth: Layout.MIN_CANVAS.w,
+    minCanvasHeight: Layout.MIN_CANVAS.h,
+    canvasMarginX: 44,
+    canvasMarginY: 44,
     panels: defaultPanels(storedPreset()),
     createPanelWidgets: createPanels,
     // The emulator draws its own canvas, so the deck UI does not need 60 fps.

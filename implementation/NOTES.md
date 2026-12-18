@@ -1,5 +1,35 @@
 # NOTES.md
 
+- 2026-12-18 (branch `neon_deck`): the deck layout fits short and narrow
+  windows. Problem: at the old minimum canvas (1100 x 700) there is not enough
+  room for every panel at its minimum size. The side column needs 880 px in
+  EMULATION (MACHINE 220, MEDIA 260, TELEMETRY 340), the WORK low row needs
+  690 px (disk library 360, HostFS 320). TELEMETRY was below the canvas, MEDIA
+  overlapped DATA FEED and HostFS, the library, HostFS and the debugger were
+  under their minimum size, and `deck.html` had `overflow: hidden`, so the
+  parts of the canvas outside the window could not be reached.
+  - Decision (user): the canvas grows, and the page scrolls in a smaller
+    window. No overlap, and every panel keeps its minimum size.
+  - Fix: the presets moved from `deck_panels.js` to the new
+    `jsA8E/js/deck/deck_layout.js` (`A8EDeckLayout`, pure code, so Node can
+    test it). `MIN_CANVAS` (1210 x 880) is Neon Deck's minimum canvas. One
+    rule for each column: the side column stacks MACHINE, MEDIA and the panel
+    under it (MEDIA gets shorter, to 260 px, for TELEMETRY's 340 px; HostFS
+    of DEVELOP is there too); the low row is at least 200 px high, keeps
+    320 px for its right part and stays inside the canvas; SNAPSHOTS is
+    always under PANELS. The screen follows the window height, so it stays in
+    view. `deck.html` has no `overflow` rule on `html, body` now, and the
+    canvas margins are 44 px (the layout's value), so a vertical scroll bar
+    does not cause a horizontal one.
+  - Tests (`npm run test:deck`): `jsA8E/tests/deck_layout.test.js` (new,
+    Node only, 9 tests; 6 failed with the old layout code) and
+    `jsA8E/tests/deck_page_scroll.test.js` (new, Chrome; it fails with the
+    old `overflow: hidden`). `deck_snapshot_panel.test.js` waits for the new
+    minimum canvas. All passed (Chrome in WSL, Node 22).
+  - Same fix in pce_ST (finding 45), pce_MAC (section 24) and v86_PC.
+  - Not changed: a layout saved by Neon Deck before this fix keeps its old
+    rectangles; choose a preset again to get the new ones.
+
 - 2026-12-18 (branch `neon_deck`): the SNAPSHOTS panel of the deck fits its
   minimum size. Bug (seen in a screenshot of pce_ST's deck): the four buttons
   took four rows of the 112 px wide panel, so at its minimum height (160 px, the
@@ -16,7 +46,7 @@
     partly below the canvas. Now it goes to the right end of the low row (it
     opens on top there) and is never placed below the canvas. The same test
     sets a 1100 x 700 viewport and checks each preset; it failed before.
-  - PENDING (next task, agreed with the user on 2026-12-18), not checked
+  - DONE in the entry above (was PENDING, agreed with the user on 2026-12-18), not checked
     here yet: in pce_ST and pce_MAC the same kind of check found
     other panels outside the canvas or overlapping in short windows and in
     EMULATION. A8E's layout is like theirs (for example, at 1100 px wide the

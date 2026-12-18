@@ -109,7 +109,8 @@ All paths are relative to `jsA8E/`.
 | `js/deck/deck_remote.js` | 330 | `A8EDeckRemote`: WebDAV sync logic of `remote_sync_ui.js` without DOM. |
 | `js/deck/deck_telemetry.js` | 140 | `A8EDeckTelemetry`: read-only sampler for the TELEMETRY panel. |
 | `js/deck/deck_widgets.js` | 640 | `A8EDeckWidgets`: deck widgets (`A8EButton`, `A8EList`, Atari keyboard, joystick, `PasswordInput`, `flowButtons`, `fitText`, `rgba`). |
-| `js/deck/deck_panels.js` | 1.7k | All panels, layout presets, drop resolver, and `DeckAppMainLoop.configure(...)`. |
+| `js/deck/deck_layout.js` | 110 | `A8EDeckLayout`: layout presets, panel rectangles and the minimum canvas. Pure code (Node and page). |
+| `js/deck/deck_panels.js` | 1.7k | All panels, preset switching, drop resolver, and `DeckAppMainLoop.configure(...)`. |
 | `eslint.config.cjs` | | Ignores `js/external/**`; declares p5 globals for `js/deck/**` only. |
 
 ### Script order in deck.html
@@ -120,7 +121,7 @@ All paths are relative to `jsA8E/`.
    `remote_workspace.js`, `remote_library.js`.
 3. `p5.js`, then `deck_conf.js`, then `neon-deck.js`.
 4. `deck_machine.js`, `deck_remote.js`, `deck_telemetry.js`,
-   `deck_widgets.js`, `deck_panels.js`. The last one calls
+   `deck_layout.js`, `deck_widgets.js`, `deck_panels.js`. The last one calls
    `DeckAppMainLoop.configure(...)`; p5 starts after that.
 
 ### Panels
@@ -205,9 +206,24 @@ order then gives the stacking.
 
 ### 4.5 Layout presets
 
-- `LAYOUT_PRESETS` lists the visible panels for EMULATION, WORK and
-  DEVELOP, like the index.html schemes. `defaultPanels(preset)` computes
-  every panel rectangle from the window size.
+- `LAYOUT_PRESETS` (`deck_layout.js`) lists the visible panels for
+  EMULATION, WORK and DEVELOP, like the index.html schemes.
+  `defaultPanels(preset, viewW, viewH)` computes every panel rectangle from
+  the window size.
+- Three columns. The left one: the Neon Deck tools, PANELS, SNAPSHOTS. The
+  middle one: the screen and the low row under it. The side one: MACHINE,
+  MEDIA and one panel under them (data feed, telemetry, remote sync, and
+  HostFS in DEVELOP). The panels of a column do not overlap and stay inside
+  the canvas, also the panels that a preset hides (PANELS opens them in
+  their preset rectangles). MEDIA gets shorter, to its minimum, to give
+  TELEMETRY its 340 px. The low row keeps 320 px for its right part.
+- The canvas is never smaller than `MIN_CANVAS` (1210 x 880), the size
+  that holds every panel of every preset at its minimum size. In a smaller
+  window the page scrolls: `deck.html` has no `overflow: hidden`, and the
+  canvas margins are 44 px (as in the layout), so a vertical scroll bar does
+  not cause a horizontal one. The screen follows the window height, so it
+  stays in view; in EMULATION the low-row panels open over the bottom of the
+  screen.
 - `applyLayoutPreset(name)` calls `layoutManager.applyPanelLayout()`,
   `syncPanelBoundComponents()` and `saveLayoutState()`, and stores the name
   in `a8e_deck_layout_preset`.
@@ -301,9 +317,16 @@ Tools (no new dependencies in the project):
   `NODE_PATH=<lint>/node_modules node <lint>/node_modules/eslint/bin/eslint.js "js/deck/**/*.js"`
   with ESLint installed outside the repo.
 
-Repository tests (`npm run test:deck`, harness in `jsA8E/tests/deck_cdp.js`): `jsA8E/tests/deck_snapshot_panel.test.js` and `jsA8E/tests/deck_panel_order.test.js`
-starts its own server and Chrome and checks that a panel opened from its
-launcher is on top. Without Chrome it prints SKIP.
+Repository tests (`npm run test:deck`):
+
+- `jsA8E/tests/deck_layout.test.js` (Node only): every panel of every
+  preset inside the canvas at its minimum size, in 10 window sizes; no
+  overlap between the visible panels; the rule of each column.
+- `jsA8E/tests/deck_panel_order.test.js`, `deck_snapshot_panel.test.js`
+  and `deck_page_scroll.test.js` (harness in `jsA8E/tests/deck_cdp.js`)
+  start their own server and Chrome: a panel opened from its launcher is on
+  top; the SNAPSHOTS panel at its minimum size; a window smaller than the
+  canvas scrolls to every panel. Without Chrome they print SKIP.
 
 Synthetic ROM (no real ROMs in the repo): a 16 KB OS image with code at
 $E000 and vectors at $FFFA. The telemetry test ROM enables the VBI NMI,
@@ -414,6 +437,9 @@ quick scan, not from a port.
 - The screen overlay with the clip path, the deferred focus, the key
   `stopPropagation`, the opaque panel frame, the drop resolver, and the
   presets. Copy them as they are.
+- The layout rule (three columns, a minimum canvas that holds every panel,
+  the page scrolls in a smaller window). The siblings keep it in
+  `deck_logic.js` (`defaultPanels`, `MIN_CANVAS`); A8E in `deck_layout.js`.
 - The rule that proxy reads return promises (`Promise.resolve(...)`).
 - The 30 fps deck frame rate.
 - The CRLF note: if `core.autocrlf=true`, edit tools that match `\n` fail
