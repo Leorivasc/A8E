@@ -1138,14 +1138,26 @@
   // -------------------------------------------------------------------
   // SNAPSHOTS: quick slot shared with index.html, export, and import.
 
+  // The panel is narrow (112 px of content in the left column) and short (122 px at its
+  // minimum height): the buttons are in a 2 x 2 grid and the text is in short lines.
+  const SNAPSHOT_BUTTON_H = 22;
+  const SNAPSHOT_GAP = 5;
+  const SNAPSHOT_LINE_H = 13;
+
   class SnapshotPanel extends ControlPanel {
     constructor() {
       super();
+      this.LINE_H = SNAPSHOT_LINE_H;
       this.tools = [
-        this.add(button("QUICK SAVE", { w: 80, onClick: M.quickSave })),
-        this.add(button("QUICK LOAD", { w: 80, isDisabled: function () { return !M.state.quickSnapshot; }, onClick: M.quickLoad })),
-        this.add(button("EXPORT", { w: 60, onClick: M.exportSnapshot })),
-        this.add(button("IMPORT", { w: 60, onClick: M.importSnapshot })),
+        this.add(button("SAVE", { h: SNAPSHOT_BUTTON_H, tooltip: "Save the machine in the quick slot", onClick: M.quickSave })),
+        this.add(button("LOAD", {
+          h: SNAPSHOT_BUTTON_H,
+          tooltip: "Restore the machine from the quick slot",
+          isDisabled: function () { return !M.state.quickSnapshot; },
+          onClick: M.quickLoad,
+        })),
+        this.add(button("EXPORT", { h: SNAPSHOT_BUTTON_H, onClick: M.exportSnapshot })),
+        this.add(button("IMPORT", { h: SNAPSHOT_BUTTON_H, onClick: M.importSnapshot })),
       ];
     }
 
@@ -1154,15 +1166,30 @@
     }
 
     layout() {
-      this.infoY = W.flowButtons(this.tools, this.x, this.y, this.w, 6) + 10;
+      const bw = Math.floor((this.w - SNAPSHOT_GAP) / 2);
+      this.tools.forEach((b, i) => {
+        b.w = bw;
+        b.moveTo(this.x + (i % 2) * (bw + SNAPSHOT_GAP), this.y + Math.floor(i / 2) * (SNAPSHOT_BUTTON_H + SNAPSHOT_GAP));
+      });
+      this.textY = this.y + 2 * (SNAPSHOT_BUTTON_H + SNAPSHOT_GAP) + 3;
+    }
+
+    // The quick slot in short lines: its state, then the date and the size of the snapshot.
+    textLines() {
+      const entry = M.state.quickSnapshot;
+      if (!entry) return ["Quick slot: empty"];
+      return [
+        "Quick slot:",
+        new Date(entry.savedAt).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" }),
+        formatSize(entry.byteLength),
+      ];
     }
 
     drawContent() {
-      const entry = M.state.quickSnapshot;
-      const info = entry
-        ? "Quick slot: " + new Date(entry.savedAt).toLocaleString() + " (" + formatSize(entry.byteLength) + ")"
-        : "Quick slot is empty";
-      drawText(info, this.x, this.infoY, { color: "muted", maxW: this.w });
+      const colors = ["muted", "text", "muted"];
+      this.textLines().forEach((value, i) => {
+        drawText(value, this.x, this.textY + i * SNAPSHOT_LINE_H, { color: colors[i], maxW: this.w });
+      });
     }
   }
 
@@ -1606,6 +1633,15 @@
     const rightW = screenW - leftW - gap;
     const sideLowY = name === "emulation" ? 28 + machineH + gap + mediaH + gap : lowY;
     const sideLowH = Math.max(120, ch - sideLowY - 12);
+    // SNAPSHOTS goes under PANELS when the left column has room for it. In a short window
+    // it goes to the right end of the low row (it opens on top there), and never below the
+    // canvas (in EMULATION the low row can be below the screen).
+    const snapW = 132;
+    const leftColumnFits = snapY + 160 + 12 <= ch;
+    const snapH = leftColumnFits ? Math.min(220, ch - snapY - 12) : Math.max(160, Math.min(220, lowH));
+    const snap = leftColumnFits
+      ? { x: 18, y: snapY }
+      : { x: left + screenW - snapW, y: Math.min(lowY, ch - 12 - snapH) };
     const panels = [
       { key: "screen", x: left, y: 28, w: screenW, h: screenH, label: "ATARI 800 XL", accent: "line", minSize: { w: 300, h: 240 } },
       { key: "machine", x: sideX, y: 28, w: sideW, h: machineH, label: "MACHINE", accent: "amber", minSize: { w: 260, h: 210 } },
@@ -1621,7 +1657,7 @@
         : { key: "hostfs", x: rightX, y: lowY, w: rightW, h: lowH, label: "HOSTFS (H:)", accent: "amber", minSize: { w: 300, h: 160 } },
       { key: "assembler", x: left, y: lowY, w: leftW, h: lowH, label: "ASSEMBLER", accent: "line", minSize: { w: 320, h: 200 } },
       { key: "debugger", x: rightX, y: lowY, w: rightW, h: lowH, label: "DEBUGGER", accent: "pink", minSize: { w: 300, h: 200 } },
-      { key: "snapshots", x: 18, y: snapY, w: 132, h: Math.max(160, Math.min(220, ch - snapY - 12)), label: "SNAPSHOTS", accent: "amber", minSize: { w: 120, h: 160 } },
+      { key: "snapshots", x: snap.x, y: snap.y, w: snapW, h: snapH, label: "SNAPSHOTS", accent: "amber", minSize: { w: 120, h: 160 } },
       { key: "printer", x: rightX, y: lowY, w: rightW, h: lowH, label: "PRINTER (P:)", accent: "line", minSize: { w: 320, h: 160 } },
       // EMULATION shows TELEMETRY in place of the DATA FEED.
       { key: "telemetry", x: sideX, y: sideLowY, w: sideW, h: Math.max(340, sideLowH), label: "TELEMETRY", accent: "line", minSize: { w: 300, h: 340 } },

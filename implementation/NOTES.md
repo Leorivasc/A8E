@@ -1,5 +1,27 @@
 # NOTES.md
 
+- 2026-12-18 (branch `neon_deck`): the SNAPSHOTS panel of the deck fits its
+  minimum size. Bug (seen in a screenshot of pce_ST's deck): the four buttons
+  took four rows of the 112 px wide panel, so at its minimum height (160 px, the
+  size in a short window) the quick-slot line was drawn below the panel. Now
+  the buttons are in a 2 x 2 grid (SAVE, LOAD, EXPORT, IMPORT) and the slot is
+  in short lines (state, short date, size). Same fix in pce_ST and pce_MAC.
+  - Test: `jsA8E/tests/deck_snapshot_panel.test.js` (in `npm run test:deck`):
+    the panel at its minimum size; every button above the text, the text inside
+    the panel and no line cut. It failed before the fix.
+  - The Chrome harness of the deck tests moved to `jsA8E/tests/deck_cdp.js`;
+    `deck_panel_order.test.js` uses it, with the same assertions.
+  - Short windows: the left column (tools to y = 288, PANELS 340 px,
+    SNAPSHOTS 160 px) needs a canvas 820 px high; below that SNAPSHOTS opened
+    partly below the canvas. Now it goes to the right end of the low row (it
+    opens on top there) and is never placed below the canvas. The same test
+    sets a 1100 x 700 viewport and checks each preset; it failed before.
+  - PENDING (next task, agreed with the user on 2026-12-18), not checked
+    here yet: in pce_ST and pce_MAC the same kind of check found
+    other panels outside the canvas or overlapping in short windows and in
+    EMULATION. A8E's layout is like theirs (for example, at 1100 px wide the
+    HostFS panel of WORK is under its minimum width); not fixed.
+
 - 2026-12-18 (branch `neon_deck`): deck panels opened from a launcher now come
   to the top. Bug (found while porting the deck to pce_MAC): Neon Deck draws
   panels and gives them clicks in a fixed list order, and the presets put the

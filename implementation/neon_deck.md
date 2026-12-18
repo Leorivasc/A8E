@@ -301,7 +301,7 @@ Tools (no new dependencies in the project):
   `NODE_PATH=<lint>/node_modules node <lint>/node_modules/eslint/bin/eslint.js "js/deck/**/*.js"`
   with ESLint installed outside the repo.
 
-Repository test: `jsA8E/tests/deck_panel_order.test.js` (`npm run test:deck`)
+Repository tests (`npm run test:deck`, harness in `jsA8E/tests/deck_cdp.js`): `jsA8E/tests/deck_snapshot_panel.test.js` and `jsA8E/tests/deck_panel_order.test.js`
 starts its own server and Chrome and checks that a panel opened from its
 launcher is on top. Without Chrome it prints SKIP.
 
