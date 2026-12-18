@@ -1,5 +1,22 @@
 # NOTES.md
 
+- 2026-12-18 (branch `neon_deck`): deck panels opened from a launcher now come
+  to the top. Bug (found while porting the deck to pce_MAC): Neon Deck draws
+  panels and gives them clicks in a fixed list order, and the presets put the
+  keyboard, the disk library and the assembler in the same place, so the
+  keyboard opened from its launcher was under the disk library and its keys
+  did not get the clicks. No fixed order works for every preset (the data
+  feed and telemetry change places), so `togglePanel` in
+  `jsA8E/js/deck/deck_panels.js` moves a panel it shows to the end of
+  `layoutManager.panelLayout` and `panelWidgets`. The order is not saved.
+  - Test: `jsA8E/tests/deck_panel_order.test.js` (`npm run test:deck`), the
+    first deck test in the repo: its own static server and headless Chrome,
+    Node's standard library only (Node 22+ for `WebSocket`). It failed before
+    the fix (the library was on top of the keyboard) and passes after it.
+    Without Chrome it prints SKIP; `A8E_REQUIRE_CDP=1` makes that a failure.
+  - Same fix in pce_MAC (`deck_logic.moveToEnd`). pce_ST has no deck page.
+  - Ran with Linux Chrome (WSL, Node 22) and Windows Chrome (Node 24).
+
 - 2026-12-17 (branch `neon_deck`, experimental): added `jsA8E/deck.html`, a
   feasibility prototype of the jsA8E interface built on Neon Deck (p5.js
   canvas panels). Files: `jsA8E/deck.html`, `jsA8E/js/deck/{deck_conf,

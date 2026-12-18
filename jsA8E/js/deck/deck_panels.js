@@ -37,8 +37,29 @@
     return !!deck().layoutManager && deck().isPanelVisible(key);
   }
 
+  // A copy of the list with the items of the key moved to the end, in the same
+  // order. Neon Deck draws panels and gives them clicks in list order, so the
+  // last one is on top.
+  function moveToEnd(list, key) {
+    const rest = list.filter(function (item) { return item.key !== key; });
+    const moved = list.filter(function (item) { return item.key === key; });
+    return rest.concat(moved);
+  }
+
+  // A panel opened from a launcher comes to the top: presets put some panels in
+  // the same place (the keyboard, the disk library and the assembler; the data
+  // feed and telemetry). The order is not saved; a reload starts from the
+  // preset's order.
+  function bringToFront(key) {
+    const d = deck();
+    d.layoutManager.panelLayout = moveToEnd(d.layoutManager.panelLayout, key);
+    d.panelWidgets = moveToEnd(d.panelWidgets, key);
+  }
+
   function togglePanel(key) {
-    deck().setPanelVisibility(key, !isPanelVisible(key));
+    const show = !isPanelVisible(key);
+    deck().setPanelVisibility(key, show);
+    if (show) bringToFront(key);
   }
 
   function confirmThen(title, message, action) {

@@ -301,6 +301,10 @@ Tools (no new dependencies in the project):
   `NODE_PATH=<lint>/node_modules node <lint>/node_modules/eslint/bin/eslint.js "js/deck/**/*.js"`
   with ESLint installed outside the repo.
 
+Repository test: `jsA8E/tests/deck_panel_order.test.js` (`npm run test:deck`)
+starts its own server and Chrome and checks that a panel opened from its
+launcher is on top. Without Chrome it prints SKIP.
+
 Synthetic ROM (no real ROMs in the repo): a 16 KB OS image with code at
 $E000 and vectors at $FFFA. The telemetry test ROM enables the VBI NMI,
 writes MEMTOP and MEMLO, and loops; the NMI increments RTCLOK:
