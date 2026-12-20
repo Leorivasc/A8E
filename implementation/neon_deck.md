@@ -52,8 +52,11 @@ Neon Deck (`../neon-deck-starter`) is a canvas application shell on p5.js
 
 The deck uses the built bundle `dist/neon-deck.js` (made by
 `bin/build-framework.js`) and `vendor/p5.js` (p5.js v1.4.1). Both files are
-copied without changes into `jsA8E/js/external/`. They are byte-identical to
-the files in `neon-deck-starter` at commit `5360274`.
+copied without changes into `jsA8E/js/external/`. `p5.js` is byte-identical
+to the file in `neon-deck-starter` at commit `5360274`. `neon-deck.js` is the
+bundle of commit `f6636b5` (2026-12-19), which adds the panel header style
+(`DeckAppConfig.panelHeaderStyle`, `"band"` or `"tab"`; `NOTES.md`, entry of
+2026-12-19).
 
 ## 2. Design rules
 
@@ -104,7 +107,7 @@ All paths are relative to `jsA8E/`.
 | `deck.html` | 148 | Entry page: CSS for the screen host, then the script list. |
 | `js/external/p5/p5.js` | 111k | p5.js v1.4.1. The only accepted external dependency of the experiment. |
 | `js/external/neon-deck/neon-deck.js` | 12k | Neon Deck framework bundle. |
-| `js/deck/deck_conf.js` | 6 | `window.DeckAppConfig` (page key). Must load before `neon-deck.js`. |
+| `js/deck/deck_conf.js` | 8 | `window.DeckAppConfig` (page key, `panelHeaderStyle: "tab"`). Must load before `neon-deck.js`. |
 | `js/deck/deck_machine.js` | 1.6k | `A8EDeckMachine`: the bridge (boot, screen, keys, media, drops, library, HostFS, VBXE, printer, debugger, snapshots, assembler, log). |
 | `js/deck/deck_remote.js` | 330 | `A8EDeckRemote`: WebDAV sync logic of `remote_sync_ui.js` without DOM. |
 | `js/deck/deck_telemetry.js` | 140 | `A8EDeckTelemetry`: read-only sampler for the TELEMETRY panel. |

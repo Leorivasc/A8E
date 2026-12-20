@@ -1,5 +1,24 @@
 # NOTES.md
 
+- 2026-12-19 (branch `neon_deck`): deck panel headers are tabs. Request
+  (user): each panel header is a tab in the frame color, from the top-left
+  corner, as wide as the title, with a diagonal right edge, not a full-width
+  strip. Same change in pce_MAC, pce_ST and v86_PC, to be reviewed by the user.
+  - Change in Neon Deck (`neon-deck-starter` commit `f6636b5`): a new
+    option `DeckAppConfig.panelHeaderStyle` (`"band"`, the default, or
+    `"tab"`), a per-panel `headerStyle`, `DeckPanel.resolveHeaderStyle()` and
+    `DeckAppMainLoop.drawPanelTabFrame()`. Only the drawing changes: geometry,
+    saved layout and hit testing are the same. The new bundle is copied to
+    `jsA8E/js/external/neon-deck/neon-deck.js` (before the copy it was the
+    same as `neon-deck-starter` commit `5360274`), and
+    `jsA8E/js/deck/deck_conf.js` sets `"tab"`.
+  - Test: `jsA8E/tests/deck_panel_header.test.js` (new, Chrome, in
+    `npm run test:deck`): the page style is `tab` and, in the canvas pixels of
+    DECK TOOLS, the tab is in the frame color and the area right of the tab,
+    above the body, is not. It failed before the change.
+  - Results (Chrome in WSL): `npm run test:deck`, the five deck tests passed.
+  - Not verified: the other themes than the default one, by eye.
+
 - 2026-12-18 (branch `neon_deck`): the deck layout fits short and narrow
   windows. Problem: at the old minimum canvas (1100 x 700) there is not enough
   room for every panel at its minimum size. The side column needs 880 px in
