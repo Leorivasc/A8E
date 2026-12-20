@@ -1,5 +1,29 @@
 # NOTES.md
 
+- 2026-12-19 (branch `neon_deck`): the deck's NTSC/PAL choice did not reach the
+  machine on the main thread. Bug (found by the user: the Atari's blue
+  background did not change on the deck, while `index.html` was correct).
+  - Cause: on the main thread `js/core/hw.js` fixes the video standard when
+    `js/core/atari.js` loads (`A8EHw.createApi()` without options). It reads
+    `window.A8E_BOOT_OPTIONS` or the URL, not the `videoStandard` option of
+    `A8EApp.create`. `index.html` sets `A8E_BOOT_OPTIONS` from the stored
+    preference in an inline script; `deck.html` did not, so the machine was
+    always NTSC. The worker was not affected (`emulator_worker.js` sets
+    `A8E_BOOT_OPTIONS` from the init message before it loads the core). The
+    deck uses the main thread in Firefox and in the desktop app (Tauri).
+  - Fix: new `jsA8E/js/deck/deck_boot.js`, loaded first by `deck.html`. It
+    sets `A8E_BOOT_OPTIONS.videoStandard` in the order of `deck_machine.js`:
+    URL `a8e_video_standard`, then the stored preference, then NTSC.
+  - Test: `jsA8E/tests/deck_video_standard.test.js` (new, Chrome, in
+    `npm run test:deck`): NTSC and PAL, in the worker and on the main thread
+    (`?a8e_no_worker=1`); it reads GTIA's PAL register `$D014` (0x01 PAL,
+    0x0F NTSC). It failed before the fix (PAL on the main thread gave NTSC).
+    `npm run test:deck`: all six deck tests passed (Chrome in WSL).
+  - Sibling decks (pce_MAC, pce_ST, v86_PC): not affected; they have no
+    video standard that the core reads from a page global at load time.
+  - Not verified: Firefox and the desktop app themselves (headless Chrome with
+    `?a8e_no_worker=1` takes the same main-thread path).
+
 - 2026-12-19 (branch `neon_deck`): deck panel headers are tabs. Request
   (user): each panel header is a tab in the frame color, from the top-left
   corner, as wide as the title, with a diagonal right edge, not a full-width

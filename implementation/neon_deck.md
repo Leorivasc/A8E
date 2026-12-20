@@ -104,7 +104,8 @@ All paths are relative to `jsA8E/`.
 
 | File | Lines | Role |
 |---|---|---|
-| `deck.html` | 148 | Entry page: CSS for the screen host, then the script list. |
+| `deck.html` | 150 | Entry page: CSS for the screen host, then the script list. |
+| `js/deck/deck_boot.js` | 40 | Sets `window.A8E_BOOT_OPTIONS.videoStandard` (URL `a8e_video_standard`, then the stored preference, then NTSC). Must load before the core: on the main thread `hw.js` fixes the standard when `atari.js` loads. |
 | `js/external/p5/p5.js` | 111k | p5.js v1.4.1. The only accepted external dependency of the experiment. |
 | `js/external/neon-deck/neon-deck.js` | 12k | Neon Deck framework bundle. |
 | `js/deck/deck_conf.js` | 8 | `window.DeckAppConfig` (page key, `panelHeaderStyle: "tab"`). Must load before `neon-deck.js`. |
@@ -118,12 +119,14 @@ All paths are relative to `jsA8E/`.
 
 ### Script order in deck.html
 
-1. The jsA8E core, the same as `index.html`, including the `fflate` CDN
+1. `deck_boot.js` (the video standard for the core, as the inline script of
+   `index.html` does).
+2. The jsA8E core, the same as `index.html`, including the `fflate` CDN
    script (used only to open `.zip` disks; see "Open items").
-2. Shared modules without DOM: `gamepad.js`, `printer_paper.js`,
+3. Shared modules without DOM: `gamepad.js`, `printer_paper.js`,
    `remote_workspace.js`, `remote_library.js`.
-3. `p5.js`, then `deck_conf.js`, then `neon-deck.js`.
-4. `deck_machine.js`, `deck_remote.js`, `deck_telemetry.js`,
+4. `p5.js`, then `deck_conf.js`, then `neon-deck.js`.
+5. `deck_machine.js`, `deck_remote.js`, `deck_telemetry.js`,
    `deck_layout.js`, `deck_widgets.js`, `deck_panels.js`. The last one calls
    `DeckAppMainLoop.configure(...)`; p5 starts after that.
 
