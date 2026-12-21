@@ -1,5 +1,263 @@
 # NOTES.md
 
+- 2026-12-20 (branch `neon_deck`): deck popups stay in view in a scrolled
+  window. Request (user): in `neon-deck-starter`'s new visual tester, the
+  alert and confirm popups moved the page to the top; the user asked for a
+  fix, and for the new bundle in the four projects.
+  - Change: the Neon Deck bundle comes from `neon-deck-starter` commit
+    `fb83a44`. `DeckPopup` puts its box in the middle of the part of the canvas
+    that the window shows, not in the middle of the full canvas. Before, in a
+    window smaller than the canvas and scrolled, the box was out of view and
+    only the dark cover showed. The same commit also fixes two widgets that
+    this deck does not use: the `DeckDataTable` header width and the
+    `SignalDialWidget` title, which was drawn over the ring. The bundle is
+    copied to `jsA8E/js/external/neon-deck/neon-deck.js` (before the copy it
+    was the same as commit `f6636b5`).
+  - Test: `jsA8E/tests/deck_popup_view.test.js` (new, Chrome, in
+    `npm run test:deck`): a 600 x 400 window scrolled to the bottom right; an
+    alert box must be inside the window and the scroll position must not
+    change. It failed with the old bundle (the box was at -233, -154).
+  - Results (Chrome in WSL): `npm run test:deck`, the seven deck tests passed.
+  - Not verified: a real touch device, Firefox and Safari.
+
+- 2026-12-19 (branch `neon_deck`): the deck's NTSC/PAL choice did not reach the
+  machine on the main thread. Bug (found by the user: the Atari's blue
+  background did not change on the deck, while `index.html` was correct).
+  - Cause: on the main thread `js/core/hw.js` fixes the video standard when
+    `js/core/atari.js` loads (`A8EHw.createApi()` without options). It reads
+    `window.A8E_BOOT_OPTIONS` or the URL, not the `videoStandard` option of
+    `A8EApp.create`. `index.html` sets `A8E_BOOT_OPTIONS` from the stored
+    preference in an inline script; `deck.html` did not, so the machine was
+    always NTSC. The worker was not affected (`emulator_worker.js` sets
+    `A8E_BOOT_OPTIONS` from the init message before it loads the core). The
+    deck uses the main thread in Firefox and in the desktop app (Tauri).
+  - Fix: new `jsA8E/js/deck/deck_boot.js`, loaded first by `deck.html`. It
+    sets `A8E_BOOT_OPTIONS.videoStandard` in the order of `deck_machine.js`:
+    URL `a8e_video_standard`, then the stored preference, then NTSC.
+  - Test: `jsA8E/tests/deck_video_standard.test.js` (new, Chrome, in
+    `npm run test:deck`): NTSC and PAL, in the worker and on the main thread
+    (`?a8e_no_worker=1`); it reads GTIA's PAL register `$D014` (0x01 PAL,
+    0x0F NTSC). It failed before the fix (PAL on the main thread gave NTSC).
+    `npm run test:deck`: all six deck tests passed (Chrome in WSL).
+  - Sibling decks (pce_MAC, pce_ST, v86_PC): not affected; they have no
+    video standard that the core reads from a page global at load time.
+  - Not verified: Firefox and the desktop app themselves (headless Chrome with
+    `?a8e_no_worker=1` takes the same main-thread path).
+
+- 2026-12-19 (branch `neon_deck`): deck panel headers are tabs. Request
+  (user): each panel header is a tab in the frame color, from the top-left
+  corner, as wide as the title, with a diagonal right edge, not a full-width
+  strip. Same change in pce_MAC, pce_ST and v86_PC, to be reviewed by the user.
+  - Change in Neon Deck (`neon-deck-starter` commit `f6636b5`): a new
+    option `DeckAppConfig.panelHeaderStyle` (`"band"`, the default, or
+    `"tab"`), a per-panel `headerStyle`, `DeckPanel.resolveHeaderStyle()` and
+    `DeckAppMainLoop.drawPanelTabFrame()`. Only the drawing changes: geometry,
+    saved layout and hit testing are the same. The new bundle is copied to
+    `jsA8E/js/external/neon-deck/neon-deck.js` (before the copy it was the
+    same as `neon-deck-starter` commit `5360274`), and
+    `jsA8E/js/deck/deck_conf.js` sets `"tab"`.
+  - Test: `jsA8E/tests/deck_panel_header.test.js` (new, Chrome, in
+    `npm run test:deck`): the page style is `tab` and, in the canvas pixels of
+    DECK TOOLS, the tab is in the frame color and the area right of the tab,
+    above the body, is not. It failed before the change.
+  - Results (Chrome in WSL): `npm run test:deck`, the five deck tests passed.
+  - Not verified: the other themes than the default one, by eye.
+
+- 2026-12-18 (branch `neon_deck`): the deck layout fits short and narrow
+  windows. Problem: at the old minimum canvas (1100 x 700) there is not enough
+  room for every panel at its minimum size. The side column needs 880 px in
+  EMULATION (MACHINE 220, MEDIA 260, TELEMETRY 340), the WORK low row needs
+  690 px (disk library 360, HostFS 320). TELEMETRY was below the canvas, MEDIA
+  overlapped DATA FEED and HostFS, the library, HostFS and the debugger were
+  under their minimum size, and `deck.html` had `overflow: hidden`, so the
+  parts of the canvas outside the window could not be reached.
+  - Decision (user): the canvas grows, and the page scrolls in a smaller
+    window. No overlap, and every panel keeps its minimum size.
+  - Fix: the presets moved from `deck_panels.js` to the new
+    `jsA8E/js/deck/deck_layout.js` (`A8EDeckLayout`, pure code, so Node can
+    test it). `MIN_CANVAS` (1210 x 880) is Neon Deck's minimum canvas. One
+    rule for each column: the side column stacks MACHINE, MEDIA and the panel
+    under it (MEDIA gets shorter, to 260 px, for TELEMETRY's 340 px; HostFS
+    of DEVELOP is there too); the low row is at least 200 px high, keeps
+    320 px for its right part and stays inside the canvas; SNAPSHOTS is
+    always under PANELS. The screen follows the window height, so it stays in
+    view. `deck.html` has no `overflow` rule on `html, body` now, and the
+    canvas margins are 44 px (the layout's value), so a vertical scroll bar
+    does not cause a horizontal one.
+  - Tests (`npm run test:deck`): `jsA8E/tests/deck_layout.test.js` (new,
+    Node only, 9 tests; 6 failed with the old layout code) and
+    `jsA8E/tests/deck_page_scroll.test.js` (new, Chrome; it fails with the
+    old `overflow: hidden`). `deck_snapshot_panel.test.js` waits for the new
+    minimum canvas. All passed (Chrome in WSL, Node 22).
+  - Same fix in pce_ST (finding 45), pce_MAC (section 24) and v86_PC.
+  - Not changed: a layout saved by Neon Deck before this fix keeps its old
+    rectangles; choose a preset again to get the new ones.
+
+- 2026-12-18 (branch `neon_deck`): the SNAPSHOTS panel of the deck fits its
+  minimum size. Bug (seen in a screenshot of pce_ST's deck): the four buttons
+  took four rows of the 112 px wide panel, so at its minimum height (160 px, the
+  size in a short window) the quick-slot line was drawn below the panel. Now
+  the buttons are in a 2 x 2 grid (SAVE, LOAD, EXPORT, IMPORT) and the slot is
+  in short lines (state, short date, size). Same fix in pce_ST and pce_MAC.
+  - Test: `jsA8E/tests/deck_snapshot_panel.test.js` (in `npm run test:deck`):
+    the panel at its minimum size; every button above the text, the text inside
+    the panel and no line cut. It failed before the fix.
+  - The Chrome harness of the deck tests moved to `jsA8E/tests/deck_cdp.js`;
+    `deck_panel_order.test.js` uses it, with the same assertions.
+  - Short windows: the left column (tools to y = 288, PANELS 340 px,
+    SNAPSHOTS 160 px) needs a canvas 820 px high; below that SNAPSHOTS opened
+    partly below the canvas. Now it goes to the right end of the low row (it
+    opens on top there) and is never placed below the canvas. The same test
+    sets a 1100 x 700 viewport and checks each preset; it failed before.
+  - DONE in the entry above (was PENDING, agreed with the user on 2026-12-18), not checked
+    here yet: in pce_ST and pce_MAC the same kind of check found
+    other panels outside the canvas or overlapping in short windows and in
+    EMULATION. A8E's layout is like theirs (for example, at 1100 px wide the
+    HostFS panel of WORK is under its minimum width); not fixed.
+
+- 2026-12-18 (branch `neon_deck`): deck panels opened from a launcher now come
+  to the top. Bug (found while porting the deck to pce_MAC): Neon Deck draws
+  panels and gives them clicks in a fixed list order, and the presets put the
+  keyboard, the disk library and the assembler in the same place, so the
+  keyboard opened from its launcher was under the disk library and its keys
+  did not get the clicks. No fixed order works for every preset (the data
+  feed and telemetry change places), so `togglePanel` in
+  `jsA8E/js/deck/deck_panels.js` moves a panel it shows to the end of
+  `layoutManager.panelLayout` and `panelWidgets`. The order is not saved.
+  - Test: `jsA8E/tests/deck_panel_order.test.js` (`npm run test:deck`), the
+    first deck test in the repo: its own static server and headless Chrome,
+    Node's standard library only (Node 22+ for `WebSocket`). It failed before
+    the fix (the library was on top of the keyboard) and passes after it.
+    Without Chrome it prints SKIP; `A8E_REQUIRE_CDP=1` makes that a failure.
+  - Same fix in pce_MAC (`deck_logic.moveToEnd`). pce_ST has no deck page.
+  - Ran with Linux Chrome (WSL, Node 22) and Windows Chrome (Node 24).
+
+- 2026-12-17 (branch `neon_deck`, experimental): added `jsA8E/deck.html`, a
+  feasibility prototype of the jsA8E interface built on Neon Deck (p5.js
+  canvas panels). Files: `jsA8E/deck.html`, `jsA8E/js/deck/{deck_conf,
+  deck_machine,deck_widgets,deck_panels}.js`, `jsA8E/js/external/p5/p5.js`
+  (p5.js 1.4.1) and `jsA8E/js/external/neon-deck/neon-deck.js` (bundle from
+  neon-deck-starter `5360274`). p5 is an accepted, scoped exception to the
+  no-external-dependencies rule for this experiment only; legal review is
+  deferred. `index.html` and the emulator core are unchanged.
+  - Design: `deck_machine.js` owns all DOM work (screen canvas, physical keys,
+    file pickers, downloads, ROM persistence) and reuses `A8EApp`,
+    `A8ERomLibrary`, `A8EAutomation`, the snapshot quick slot, and the
+    `a8e_*` preference keys. Panels only call `window.A8EDeckMachine`.
+  - Screen: the emulator canvas stays a DOM element (the worker owns it as
+    OffscreenCanvas) laid over the p5 canvas inside the SCREEN panel. Panels
+    drawn later are cut out of it with an even-odd `clip-path`; it is hidden
+    while a Neon Deck popup is open.
+  - Keys: screen keydown/keyup call `stopPropagation()` so p5 and Neon Deck
+    text widgets never see emulator input; blur releases only physical keys,
+    so virtual keys pressed on the canvas stay down.
+  - Neon Deck draws all panel frames before all panel contents; deck panels
+    repaint their own opaque frame first so overlapped panels stay opaque.
+  - Verified in headless Chrome with a synthetic test OS ROM (no Atari ROMs
+    in the workspace): worker and main-thread backends at full NTSC speed
+    (~1.80 MHz), virtual START, physical F2, joystick PORTA/TRIG0, assembler
+    to H:, HostFS list, snapshot save/restore, debugger disassembly. p5
+    `draw()` cost ~9-10 ms per frame with all panels open (software render).
+  - Second pass, same branch:
+    - The deck UI runs at 30 fps (`onReady` sets `frameRate`). The emulator
+      draws its own canvas, so this does not change emulation speed. With
+      every panel open, the cost is about 10 ms per frame at 29 fps, so p5
+      uses about half the CPU time it used at 60 fps.
+    - The DISK LIBRARY panel has three modes:
+      - FILES: folder navigation. Use `..` or a double click to open a
+        folder. NEW DIR, RENAME and DELETE (empty folders only) work on
+        folders. Move a file with CUT, then PASTE in the target folder. A
+        double click on a file mounts it. EXPORT, WORKSPACE and IMPORT use
+        the same `.a8e` packages as index.html.
+      - TRASH: RESTORE and PURGE.
+      - ATR: a read-only DOS 2.x/MyDOS directory from `A8EAtrInspector`.
+        VIEW shows ATASCII or hex, and EXTRACT downloads the file.
+    - RENAME needs `renameFolder` on the library. After the merge with main,
+      the worker proxy has it too, so RENAME works on both backends.
+    - Merge with main: `deck.html` now also loads `js/core/sio_printer.js`
+      and `js/core/vbxe.js`, so its core script list matches `index.html`.
+    - `ControlPanel.activeControls()` lets a panel with modes draw and route
+      only the controls of the active mode.
+    - Layout presets EMULATION, WORK and DEVELOP are in the MACHINE panel.
+      Each preset sets the position and visibility of every panel, and the
+      choice is saved in `a8e_deck_layout_preset`.
+    - Drops are routed by the topmost visible panel under the pointer:
+      - SCREEN: mounts the file in D1: and restarts.
+      - DISK LIBRARY: adds the file to the current folder.
+      - HOSTFS: writes the file to H:.
+      - Other panels ignore drops.
+    - The Tauri bridge (`read_dropped_file`) is the same as in ui.js. It
+      uses the drop position the same way ui.js does.
+    - Headless Chrome checks passed for the library (with a synthetic DOS 2
+      ATR), the presets, `.a8e` export, and drops on each panel.
+    - ESLint 9 was run from a temporary install outside the repo. The
+      `js/deck/**` files have 0 problems. The 62 errors already in
+      `js/app` and `js/core` are unchanged.
+  - Third pass, after the merge with main: added the interface items that
+    main brought to index.html.
+    - VBXE: a selector in MACHINE. It uses the same `a8e_vbxe` values and
+      the same `app.reset({ vbxe })` restart as ui.js. The screen footer
+      shows the active profile.
+    - PRINTER (P:) panel: `A8EPrinterPaper.attach(app)` feeds a monospaced
+      paper list. The panel has the 1025/1029/820 model selector (stored in
+      `a8e.printerModel`), and .TXT, .HTML, PRINT and CLEAR. The feed
+      shows a message on the first print. 1029 dot graphics show only as
+      text; .HTML and PRINT keep them.
+    - Physical gamepad: `A8EGamepad.install` drives the JOYSTICK widget
+      (`setGamepad`), so it uses the same key path as the on-screen stick.
+    - Console keys: HELP, START, SELECT, OPTION and RESET are in the SCREEN
+      panel footer. Each key is held while the mouse button is down
+      (`A8EButton` `onRelease`).
+    - REMOTE SYNC panel: `js/deck/deck_remote.js` has the logic of
+      `remote_sync_ui.js` without DOM: connect, sync, automatic mode, clean
+      up, forget, and reconnect with a remembered password. It reuses
+      `A8ERemoteWorkspace` and `A8ERemoteLibrary`, and the same
+      `a8e.remoteWorkspace.v1` settings, so the deck and index.html share
+      one remote state. The password field shows asterisks
+      (`PasswordInput`).
+    - `a8e_renderer=2d` forces the Canvas 2D path, as in index.html.
+    - The panel buttons and the layout preset moved from MACHINE to a new
+      PANELS column on the left. MACHINE is now 220 px high.
+    - `deck.html` also loads `gamepad.js`, `printer_paper.js`,
+      `remote_workspace.js` and `remote_library.js`. These modules have no
+      DOM, so the deck does not load `printer_ui.js`, `remote_sync_ui.js`
+      or `console_keys_ui.js`.
+    - Not ported: the Atari model color themes of index.html (the deck uses
+      the Neon Deck themes) and the LED sprite (the deck draws its own LEDs).
+    - Headless Chrome checks passed:
+      - START: CONSOL 7 -> 6 -> 7.
+      - Fake gamepad: left gives PORTA $FB; fire gives TRIG0 0, then 1.
+      - Printer: paper lines and model 820.
+      - VBXE: FX1.26 at $D640, and the selector follows the state.
+      - Remote sync: an unreachable server shows the error state.
+      - ESLint on `js/deck/**` has 0 problems.
+    - No test ran against a real WebDAV server.
+  - Fourth pass: TELEMETRY panel (deck only, display only).
+    - `js/deck/deck_telemetry.js` (`window.A8EDeckTelemetry`) samples every
+      250 ms, only while the panel draws: `getCounters()`, `getBankState()`
+      and `readRange(0, $300)`. It only reads; it never writes to the machine.
+    - CPU MHz and MIPS come from the cycle and instruction counter deltas.
+      Speed % uses the real clock (PAL 1.773447 MHz, NTSC 1.78979 MHz).
+      VBI/s comes from RTCLOK ($12-$14). A reset moves the counters back;
+      that step is skipped.
+    - RAM values: OS free = MEMTOP ($2E5) - MEMLO ($2E7). BASIC free =
+      MEMTOP - $90, only when PORTB enables BASIC. The register line shows
+      PORTB, SDMCTL, CHBAS, STICK0, STRIG0, RTCLOK, the XE bank, and the
+      ATRACT ($4D) bit 7 LED.
+    - Host JS heap uses `performance.memory` (Chromium and WebView2 only).
+    - Gauges are Neon Deck widgets: `DeckNeedleDial` (speed %, MHz),
+      `DeckProgressBar` (RAM, heap) and `DeckLedIndicator` (RUN, TURBO,
+      AUDIO, BASIC, VBXE, ATTRACT). The 30 s speed trace is drawn in p5.
+    - The EMULATION preset shows TELEMETRY in place of DATA FEED. PANELS has
+      a TELEMETRY button; the launcher buttons are 18 px high so 11 fit.
+    - Headless Chrome check with a synthetic ROM (VBI NMI increments RTCLOK):
+      NTSC 1.80 MHz = 100.5 %, 59.9-60.2 VBI/s, 0.55 MIPS; turbo 7.2 MHz,
+      402 %; pause decays to 0. ESLint on `js/deck/**` has 0 problems.
+  - Full design, file map, fixes, test method and the port guide for the
+    sibling projects: `implementation/neon_deck.md`.
+  - Not yet covered: real OS/BASIC boot, library search/sort, the ATR
+    editor, the mobile layout, and a Tauri drop test on a HiDPI screen.
+
 - 2026-12-10 (jsA8E: remote library overwritten with an empty one): `library.json`
   was replaced by an empty manifest. Cause: `getManifest()` and the exports did
   not wait for the IndexedDB load, so an automatic reconnection ("remember
@@ -4205,7 +4463,7 @@ Simple implementation notes for this repository.
 - 2026-09-10: `A8E/6502.c`: matched the validated jsA8E NMI dispatch fix. Native A8E now accepts one pending NMI edge while an earlier NMI handler is active, instead of dropping it behind the software active-handler guard. The single pending flag is retained to avoid queueing unbounded interrupts.
 - 2026-09-11: `A8E/Pokey.c`: synchronized disk READ responses with jsA8E by delivering the command ACK separately from the Complete/data/checksum phase. The pending phase is queued when the ACK is consumed, matching AHRM SIO framing without changing write, status, format, or poll commands.
 
-Reference: follow `AGENTS.md`.
+Reference: follow `CLAUDE.md`.
 Process rule: review this file before planning any improvement, and update it after each code improvement.
 
 Maintenance rule: temporary diagnostics and single-purpose test routines must be removed after the related bug is confirmed, unless they are generalized into reusable regression tests. Avoid accumulating one-off test hooks in the emulator.
