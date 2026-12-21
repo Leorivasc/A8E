@@ -54,9 +54,10 @@ The deck uses the built bundle `dist/neon-deck.js` (made by
 `bin/build-framework.js`) and `vendor/p5.js` (p5.js v1.4.1). Both files are
 copied without changes into `jsA8E/js/external/`. `p5.js` is byte-identical
 to the file in `neon-deck-starter` at commit `5360274`. `neon-deck.js` is the
-bundle of commit `f6636b5` (2026-12-19), which adds the panel header style
-(`DeckAppConfig.panelHeaderStyle`, `"band"` or `"tab"`; `NOTES.md`, entry of
-2026-12-19).
+bundle of commit `fb83a44` (2026-12-20). It has the panel header style of
+commit `f6636b5` (`DeckAppConfig.panelHeaderStyle`, `"band"` or `"tab"`;
+`NOTES.md`, entry of 2026-12-19) and popups that stay in view in a scrolled
+window (`NOTES.md`, entry of 2026-12-20).
 
 ## 2. Design rules
 
