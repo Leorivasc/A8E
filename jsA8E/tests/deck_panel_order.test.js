@@ -1,6 +1,6 @@
 "use strict";
 
-// The Neon Deck page (deck.html) in a real headless Chrome: a panel opened from
+// The Neon Deck page (index.html) in a real headless Chrome: a panel opened from
 // its launcher in the PANELS panel must be on top. The presets put some panels
 // in the same place (the keyboard, the disk library and the assembler; the data
 // feed and telemetry), and Neon Deck draws panels and gives them clicks in list

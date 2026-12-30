@@ -2,8 +2,8 @@
 //
 // On the main thread, js/core/hw.js fixes the video standard (NTSC or PAL) when
 // js/core/atari.js loads. It reads it from window.A8E_BOOT_OPTIONS (or the URL), not from
-// the options given to A8EApp.create. index.html sets window.A8E_BOOT_OPTIONS from the
-// stored preference in an inline script; this file does the same for deck.html, with the
+// the options given to A8EApp.create. classic.html sets window.A8E_BOOT_OPTIONS from the
+// stored preference in an inline script; this file does the same for index.html, with the
 // order of deck_machine.js: the URL parameter a8e_video_standard, then the stored
 // preference a8e_video_standard, then NTSC.
 (function () {

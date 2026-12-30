@@ -18,7 +18,7 @@ Status (jsA8E, branch `OnlineDrive`):
 |---|---|
 | WebDAV client, workspace sync, fingerprint, `checkRemote` | `jsA8E/js/app/remote_workspace.js` |
 | Whole-library sync (blobs, tombstones, metadata merge) | `jsA8E/js/app/remote_library.js` |
-| Control, LED, dialog, polling and idle timers | `jsA8E/js/app/remote_sync_ui.js` (markup in `index.html`, styles in `style.css`) |
+| Control, LED, dialog, polling and idle timers | `jsA8E/js/app/remote_sync_ui.js` (markup in `classic.html`, styles in `style.css`) |
 | Library core support (`getManifest`, `readBlob`, tombstones, `applyMetadata`, fast-forward import) | `jsA8E/js/core/disk_library.js`, `library_package.js` |
 | Worker bridge | `jsA8E/js/core/app_proxy.js`, `jsA8E/emulator_worker.js` |
 | Tests | `remote_workspace`, `remote_library`, `remote_library_tombstones`, `remote_library_metadata` (+ `remote_test_support.js`, a simulated ETag/MKCOL/Basic-auth server), `app_proxy_library_export`, `disk_library_api_parity` |

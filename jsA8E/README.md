@@ -99,6 +99,11 @@ python -m http.server 8000
 # open http://localhost:8000/jsA8E/
 ```
 
+The folder opens the main view, the Neon Deck page (`index.html`). The classic
+view is `classic.html`: the CLASSIC button of the deck's MACHINE panel opens
+it, and its deck button (next to the layout buttons) comes back. Both views
+share the disk library, the preferences and the snapshots.
+
 ## Tauri Desktop Shell
 
 The optional `../src-tauri/` project wraps this same static frontend in a

@@ -1,7 +1,7 @@
 /* jsA8E Neon Deck: remote workspace sync (WebDAV), without DOM.
  *
  * Same behavior and stored settings as js/app/remote_sync_ui.js, so the deck
- * and index.html share one remote configuration and sync state:
+ * and classic.html share one remote configuration and sync state:
  * - manual sync, plus an optional automatic mode that checks the remote ETag
  *   every minute and syncs after IDLE_MS without user input;
  * - the password stays in memory unless "remember" is on (then it is stored
@@ -65,7 +65,7 @@
     if (text) M.log("REMOTE", text, level);
   }
 
-  // LED state and short label, as the index.html title-bar control.
+  // LED state and short label, as the classic.html title-bar control.
   function describe() {
     switch (phase) {
       case "unconfigured":

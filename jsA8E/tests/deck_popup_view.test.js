@@ -1,6 +1,6 @@
 "use strict";
 
-// On the Neon Deck page (deck.html) a popup opens in the part of the page that the window
+// On the Neon Deck page (index.html) a popup opens in the part of the page that the window
 // shows, and opening it does not scroll the page. Before the fix (neon-deck-starter
 // commit fb83a44) the box was in the middle of the full canvas, so in a window smaller
 // than the canvas, scrolled to the bottom right, it was out of view and only the dark

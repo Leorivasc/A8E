@@ -187,7 +187,7 @@ styles rather than introduce separate copies of panel components.
 
 Likely files:
 
-- `jsA8E/index.html`: layout buttons and layout containers;
+- `jsA8E/classic.html`: layout buttons and layout containers;
 - `jsA8E/style.css`: grid, responsive, active-button, and panel sizing rules;
 - `jsA8E/js/app/ui.js`: layout selection, persistence, and panel visibility;
 - `jsA8E/js/app/disk_activity_ui.js`: verify screen-relative overlay behavior;

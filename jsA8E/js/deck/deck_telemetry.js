@@ -1,4 +1,4 @@
-// Telemetry sampler for the TELEMETRY panel of the experimental deck page.
+// Telemetry sampler for the TELEMETRY panel of the deck page.
 //
 // It reads the CPU counters, the bank state, and the OS shadow registers in
 // page 0-2 of the guest RAM, and derives rates from two samples. Reads only:

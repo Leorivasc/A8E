@@ -1,7 +1,11 @@
 # Neon Deck interface for the emulators
 
-This document describes the experimental Neon Deck page of jsA8E
-(`jsA8E/deck.html`, branch `neon_deck`). It records the design rules, the
+This document describes the Neon Deck page of jsA8E (`jsA8E/index.html`).
+Since 2026-12-30 it is the main view: the folder URL and the desktop app open
+it. The former page is the classic view, `jsA8E/classic.html`; the CLASSIC
+button of the MACHINE panel opens it, and its deck button (next to the layout
+buttons) comes back. The same is true in pce_ST, pce_MAC and v86_PC
+(`web/index.html` and `web/classic.html`). It records the design rules, the
 files, the problems we found and how we fixed them, and the test method.
 The last part is a guide to build the same page in the sibling projects
 (`pce_ST`, `pce_MAC`, `v86_PC`).
@@ -15,7 +19,7 @@ Neon Deck is not done (see "Open items").
 
 Read this part first. The study is done; do not repeat it.
 
-- **Reference code:** `A8E/jsA8E/deck.html` and `A8E/jsA8E/js/deck/*`
+- **Reference code:** `A8E/jsA8E/index.html` and `A8E/jsA8E/js/deck/*`
   (branch `neon_deck`). Copy from there.
 - **Copy unchanged** (any emulator):
   - p5 and Neon Deck in `js/external/`;
@@ -61,13 +65,13 @@ window (`NOTES.md`, entry of 2026-12-20).
 
 ## 2. Design rules
 
-1. **Separate page, no change to the base code.** `deck.html` is a second
-   entry page. `index.html`, `ui.js`, `js/app/*`, `js/core/*`, shaders,
-   `style.css`, tests and the C code are not changed. To check this:
-   `git diff main --stat` must show only deck files, `eslint.config.cjs`
-   and the docs.
+1. **Separate page, no change to the base code.** The deck (`index.html`)
+   and the classic view (`classic.html`) are two entry pages. The deck does
+   not change `ui.js`, `js/app/*`, `js/core/*`, shaders or the C code. The
+   only links between them are the CLASSIC button of the deck and the
+   `#linkDeckView` link of the classic view (with its style in `style.css`).
 2. **Same machine, other shell.** The deck loads the same core scripts as
-   `index.html`, in the same order, and calls the same app API
+   `classic.html`, in the same order, and calls the same app API
    (`A8EApp.create`, `A8EAppProxy`). It does not load `ui.js` or any
    `*_ui.js` file, because those files build the HTML interface.
 3. **Reuse modules that have no DOM.** `gamepad.js`, `printer_paper.js`,
@@ -81,7 +85,7 @@ window (`NOTES.md`, entry of 2026-12-20).
    The panels (`deck_panels.js`) draw and call the bridge. They never call
    the app directly for actions. They may read state, for example
    `app().isRunning()`.
-5. **Same preferences as index.html.** The deck uses the same storage keys
+5. **Same preferences as classic.html.** The deck uses the same storage keys
    (`a8e_vbxe`, `a8e.printerModel`, `a8e.remoteWorkspace.v1`, the IndexedDB
    snapshot quick slot, and the disk library). A setting made in one page
    applies in the other. The deck layout is the exception: Neon Deck
@@ -105,7 +109,7 @@ All paths are relative to `jsA8E/`.
 
 | File | Lines | Role |
 |---|---|---|
-| `deck.html` | 150 | Entry page: CSS for the screen host, then the script list. |
+| `index.html` | 150 | Entry page: CSS for the screen host, then the script list. |
 | `js/deck/deck_boot.js` | 40 | Sets `window.A8E_BOOT_OPTIONS.videoStandard` (URL `a8e_video_standard`, then the stored preference, then NTSC). Must load before the core: on the main thread `hw.js` fixes the standard when `atari.js` loads. |
 | `js/external/p5/p5.js` | 111k | p5.js v1.4.1. The only accepted external dependency of the experiment. |
 | `js/external/neon-deck/neon-deck.js` | 12k | Neon Deck framework bundle. |
@@ -118,11 +122,11 @@ All paths are relative to `jsA8E/`.
 | `js/deck/deck_panels.js` | 1.7k | All panels, preset switching, drop resolver, and `DeckAppMainLoop.configure(...)`. |
 | `eslint.config.cjs` | | Ignores `js/external/**`; declares p5 globals for `js/deck/**` only. |
 
-### Script order in deck.html
+### Script order in index.html
 
 1. `deck_boot.js` (the video standard for the core, as the inline script of
-   `index.html` does).
-2. The jsA8E core, the same as `index.html`, including the `fflate` CDN
+   `classic.html` does).
+2. The jsA8E core, the same as `classic.html`, including the `fflate` CDN
    script (used only to open `.zip` disks; see "Open items").
 3. Shared modules without DOM: `gamepad.js`, `printer_paper.js`,
    `remote_workspace.js`, `remote_library.js`.
@@ -138,7 +142,7 @@ Each panel is a class with `fitToPanel(panel)`, `layout()`, `draw()`,
 keeps a `controls` list, routes events to `activeControls()`, and paints an
 opaque frame (see 4.4).
 
-| Key | Class | index.html part it copies |
+| Key | Class | classic.html part it copies |
 |---|---|---|
 | `screen` | `ScreenPanel` | Display, drive LEDs, status line, console keys (HELP, START, SELECT, OPTION, RESET). |
 | `machine` | `MachinePanel` | Run/pause, power, audio, CRT, turbo, SIO turbo, OPTION at boot, keys PC, fullscreen, video, memory, VBXE, LEDs. |
@@ -214,7 +218,7 @@ order then gives the stacking.
 ### 4.5 Layout presets
 
 - `LAYOUT_PRESETS` (`deck_layout.js`) lists the visible panels for
-  EMULATION, WORK and DEVELOP, like the index.html schemes.
+  EMULATION, WORK and DEVELOP, like the classic.html schemes.
   `defaultPanels(preset, viewW, viewH)` computes every panel rectangle from
   the window size.
 - Three columns. The left one: the Neon Deck tools, PANELS, SNAPSHOTS. The
@@ -226,7 +230,7 @@ order then gives the stacking.
   TELEMETRY its 340 px. The low row keeps 320 px for its right part.
 - The canvas is never smaller than `MIN_CANVAS` (1210 x 880), the size
   that holds every panel of every preset at its minimum size. In a smaller
-  window the page scrolls: `deck.html` has no `overflow: hidden`, and the
+  window the page scrolls: `index.html` has no `overflow: hidden`, and the
   canvas margins are 44 px (as in the layout), so a vertical scroll bar does
   not cause a horizontal one. The screen follows the window height, so it
   stays in view; in EMULATION the low-row panels open over the bottom of the
@@ -240,7 +244,7 @@ order then gives the stacking.
 
 ### 4.6 App creation
 
-`createApp()` follows the order of `index.html`: worker
+`createApp()` follows the order of `classic.html`: worker
 (`A8EAppProxy`, if OffscreenCanvas is available), then WebGL, then
 Canvas 2D. `a8e_renderer=2d` in the URL forces Canvas 2D. The proxy and the
 direct app have the same method names, but proxy reads return promises.
@@ -296,13 +300,13 @@ because the sync needs the disk library. The merge question uses
 | Merge of `main` into `neon_deck`: conflicts in `implementation/NOTES.md` and `implementation/jsA8E/UI.md`. | Keep both sides: the deck entry first, then the `main` entries; drop only lines that `main` replaced. No code file had a conflict, because the deck does not change base files. |
 | After the merge the deck files had CRLF line ends (`core.autocrlf=true`); text replacements with `\n` failed. | Edit with a helper that converts CRLF to LF, edits, and writes CRLF back. Use `\r?\n` in regex. |
 | The full-repo ESLint has errors in `js/app` and `js/core` from before. | Not ours; lint only `js/deck/**`. |
-| New features on `main` (printer, VBXE, gamepad, console keys, remote sync, library folders/trash/export). | After each merge, compare `index.html` and `ui.js` with the deck, and add what is missing through the bridge (third pass in NOTES.md). |
+| New features on `main` (printer, VBXE, gamepad, console keys, remote sync, library folders/trash/export). | After each merge, compare `classic.html` and `ui.js` with the deck, and add what is missing through the bridge (third pass in NOTES.md). |
 
 ### Merge procedure (main into neon_deck)
 
 1. `git merge main`. Expect conflicts only in docs.
 2. For `NOTES.md` and `UI.md`, keep both entries in date order.
-3. Compare the `<script>` list of `index.html` with `deck.html`. Add new
+3. Compare the `<script>` list of `classic.html` with `index.html`. Add new
    core scripts in the same order. Add a new `js/app` module only if it has
    no DOM.
 4. Check new app methods and options (`git diff <old>..main -- js/core/app_proxy.js js/app/ui.js`)
@@ -315,7 +319,7 @@ Tools (no new dependencies in the project):
 
 - A static server: any small Node `http` server that serves the repo root,
   for example `node serve.js C:/Users/leori/GIT/A8E 8765`, then open
-  `http://127.0.0.1:8765/jsA8E/deck.html`.
+  `http://127.0.0.1:8765/jsA8E/index.html`.
 - Headless Chrome through the DevTools protocol: a Node script that starts
   `chrome --headless=new --remote-debugging-port=9333`, opens the page,
   and runs a list of steps (`wait`, `eval`, `click`, `key`, `shot`).
@@ -364,7 +368,7 @@ Checks that passed:
 
 ## 7. Guide for the sibling projects
 
-The sibling web shells have the same structure as jsA8E: `web/index.html`,
+The sibling web shells have the same structure as jsA8E: `web/classic.html`,
 `web/js/app/ui.js` (DOM UI), `web/js/core/*_app.js` (machine API),
 `web/js/core/app_proxy.js` (worker side), `web/emulator_worker.js`, and
 shared modules (`gamepad.js`, `remote_workspace.js`, `remote_library.js`,
@@ -392,8 +396,8 @@ quick scan, not from a port.
    Keep them unchanged.
 3. ESLint: ignore `js/external/**`; add the p5 globals block for
    `js/deck/**` (copy it from `jsA8E/eslint.config.cjs`).
-4. Make `web/deck.html`: copy the `<style>` block of `jsA8E/deck.html`,
-   then copy the core `<script>` list of `web/index.html` without `ui.js`
+4. Make `web/index.html`: copy the `<style>` block of `jsA8E/index.html`,
+   then copy the core `<script>` list of `web/classic.html` without `ui.js`
    and the `*_ui.js` files. Add the shared modules that have no DOM. Then
    p5, `deck_conf.js` (page key such as `pce_st_deck`), `neon-deck.js`, and
    the deck scripts.
@@ -416,7 +420,7 @@ quick scan, not from a port.
    - `deck_panels.js`: keep `ControlPanel`, `WidgetPanel`, `FeedPanel`,
      `PanelsPanel`, `screenSync`, `focusGuard`, presets, `resolveDrop`, and
      the `configure(...)` call. Rebuild MACHINE and MEDIA from the
-     project's `index.html` controls. Replace the console keys with the
+     project's `classic.html` controls. Replace the console keys with the
      project's special keys.
    - `deck_telemetry.js`: keep the counter math (MHz, speed %, MIPS, host
      heap). Check that `getCounters()` returns a cycle and an instruction
@@ -456,11 +460,11 @@ quick scan, not from a port.
 
 - Legal review: p5.js v1.4.1 is LGPL-2.1 (the bundle also has MIT parts);
   `neon-deck-starter` has no license file. Decide before any release.
-- `fflate` comes from a CDN (as in `index.html`), only for `.zip` disks.
+- `fflate` comes from a CDN (as in `classic.html`), only for `.zip` disks.
   For offline use: copy it to `js/external/` or use `DecompressionStream`.
-  This also applies to `index.html`.
+  This also applies to `classic.html`.
 - Not covered: real OS/BASIC boot test, library search and sort, the ATR
   editor, a mobile layout, a Tauri drop test on a HiDPI screen, a real
   WebDAV server test.
-- Not ported on purpose: the Atari model color themes of `index.html`
+- Not ported on purpose: the Atari model color themes of `classic.html`
   (the deck uses Neon Deck themes) and the LED sprite.

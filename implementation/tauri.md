@@ -129,5 +129,5 @@ HTTP server is only a development convenience and is not included in the
 desktop application. ROM images and disk files remain user-provided files.
 
 For a fully offline release, the remaining Font Awesome and `fflate` CDN
-references in `jsA8E/index.html` should be replaced with local assets before
+references in `jsA8E/classic.html` and `jsA8E/index.html` (the deck: `fflate`) should be replaced with local assets before
 publishing installers.

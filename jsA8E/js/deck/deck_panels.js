@@ -1,6 +1,6 @@
-// Neon Deck panels for the experimental jsA8E deck page (deck.html).
+// Neon Deck panels for the jsA8E deck page (index.html), the main view.
 //
-// Each panel mirrors one part of the index.html interface. Panels draw on
+// Each panel mirrors one part of the classic.html interface. Panels draw on
 // the p5 canvas and call window.A8EDeckMachine for every emulator action.
 // The emulator screen is the only DOM element; the SCREEN panel positions it.
 (function () {
@@ -66,6 +66,11 @@
     window.NeonDeck.confirm({ title: title, message: message, confirmLabel: "OK" }).then(function (ok) {
       if (ok) action();
     });
+  }
+
+  // The URL options (a8e_video_standard, a8e_no_worker...) go with the page.
+  function openClassicView() {
+    window.location.href = "classic.html" + window.location.search;
   }
 
   function button(label, opts) {
@@ -222,7 +227,7 @@
   // -------------------------------------------------------------------
   // SCREEN: positions the DOM emulator canvas over the panel body.
 
-  // Console keys under the display, as the index.html console key bar:
+  // Console keys under the display, as the classic.html console key bar:
   // the key is held while the mouse button is down.
   const CONSOLE_BAR = [
     { label: "HELP", key: "F1", code: "F1", sdl: 282 },
@@ -272,7 +277,7 @@
       return { w: 300, h: 240 };
     }
 
-    // The black display area is the DOM host itself (see deck.html). Neon
+    // The black display area is the DOM host itself (see index.html). Neon
     // Deck draws all panel frames before all panel contents, so a fill here
     // would cover the frame of a panel placed above the screen.
     draw() {
@@ -441,6 +446,14 @@
           tooltip: "Atari display fullscreen (F11 on the display)",
           onClick: M.toggleScreenFullscreen,
         })),
+        // The classic view is the other page (classic.html). It shares the library,
+        // the preferences and the snapshots, but the machine starts again there.
+        this.add(button("CLASSIC", {
+          tooltip: "Open the classic view (the machine restarts there)",
+          onClick: function () {
+            confirmThen("CLASSIC VIEW", "Open the classic view? The machine restarts there.", openClassicView);
+          },
+        })),
       ];
       this.videoSelect = this.add(new window.DeckSelect(0, 0, 90, 22, [
         { label: "NTSC", value: "ntsc" },
@@ -448,7 +461,7 @@
       ], M.state.videoStandard, { onChange: M.setVideoStandard }));
       this.memorySelect = this.add(new window.DeckSelect(0, 0, 130, 22, M.MEMORY_OPTIONS,
         M.state.memoryExpansion, { onChange: M.setMemoryExpansion, maxVisible: 10 }));
-      // VBXE restarts the machine, as the index.html selector does.
+      // VBXE restarts the machine, as the classic.html selector does.
       this.vbxeSelect = this.add(new window.DeckSelect(0, 0, 130, 22, M.VBXE_OPTIONS,
         M.state.vbxe, { onChange: M.setVbxe, maxVisible: 9 }));
     }
@@ -1136,7 +1149,7 @@
   }
 
   // -------------------------------------------------------------------
-  // SNAPSHOTS: quick slot shared with index.html, export, and import.
+  // SNAPSHOTS: quick slot shared with classic.html, export, and import.
 
   // The panel is narrow (112 px of content in the left column) and short (122 px at its
   // minimum height): the buttons are in a 2 x 2 grid and the text is in short lines.
@@ -1590,7 +1603,7 @@
   }
 
   // Layout presets (js/deck/deck_layout.js), as the Emulation / Work /
-  // Development schemes of index.html.
+  // Development schemes of classic.html.
   const Layout = window.A8EDeckLayout;
   const PRESET_STORAGE_KEY = "a8e_deck_layout_preset";
 

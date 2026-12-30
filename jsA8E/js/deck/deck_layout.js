@@ -1,10 +1,10 @@
-// Layout presets of the experimental deck page: the rectangle of every panel for each
+// Layout presets of the deck page: the rectangle of every panel for each
 // preset, computed from the size of the browser window. Pure code (Node and page): the
 // page calls it from deck_panels.js; tests/deck_layout.test.js checks it in Node.
 (function (root) {
   "use strict";
 
-  // As the Emulation / Work / Development schemes of index.html. Each preset sets the
+  // As the Emulation / Work / Development schemes of classic.html. Each preset sets the
   // position and the visibility of every panel.
   const LAYOUT_PRESETS = {
     emulation: ["screen", "machine", "panels", "media", "telemetry"],

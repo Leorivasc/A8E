@@ -1,6 +1,6 @@
 "use strict";
 
-// The Neon Deck page (deck.html) in a real headless Chrome: a window smaller than the
+// The Neon Deck page (index.html) in a real headless Chrome: a window smaller than the
 // canvas scrolls to every panel, and a large window has no scroll bars. The canvas is
 // never smaller than A8EDeckLayout.MIN_CANVAS (the size that holds every panel at its
 // minimum size). Before the fix the page had overflow: hidden, so the panels past the
