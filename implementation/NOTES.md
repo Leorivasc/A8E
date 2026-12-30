@@ -1,5 +1,33 @@
 # NOTES.md
 
+- 2026-12-30: the layout preset follows the window. Request (user): when the
+  window goes to fullscreen and back, the preset (EMULATION, WORK, DEVELOP)
+  fits the new size. Decision (user): make it an automatic feature of Neon
+  Deck (`neon-deck-starter`), so every Neon Deck application gets it, and then
+  use it in the four projects. Before, only the canvas followed the window;
+  the panels kept the rectangles of the window where the preset was chosen.
+  - Neon Deck: a page can give `fitPanels(view, context)`; the framework fits
+    the panels at start, on each `windowResized` and on `resetLayout()`, until
+    the user drags or resizes a panel (saved as `layoutFitted`).
+    `fitLayout()` applies it again. See `neon-deck-starter`
+    `doc/developer-manual.md`, "Layout that follows the window".
+  - Change here: `jsA8E/js/external/neon-deck/neon-deck.js` is the new
+    bundle (built from the `neon-deck-starter` commit `4795963`).
+    `js/deck/deck_panels.js` gives `fitPanels` (`defaultPanels` of the preset
+    in use for the window size), and `applyLayoutPreset` calls `fitLayout()`
+    instead of `applyPanelLayout`, `syncPanelBoundComponents` and
+    `saveLayoutState`.
+  - A layout saved before this change is kept as it is (it can be a layout
+    made by hand); it follows the window after the next preset choice.
+  - Test: `jsA8E/tests/deck_layout_refit.test.js` (new, Chrome, in
+    `npm run test:deck`). With the old `deck_panels.js` it fails ("timed out
+    waiting for DEVELOP for 1920x1080").
+  - Results (Chrome and Node 22 in WSL): `npm run test:deck`, the nine deck
+    tests passed. `test:automation` was not run: it does not load the deck.
+  - Not verified: the real Fullscreen API in headless Chrome (the test changes
+    the window size, which sends the same `resize` event); Firefox and Safari.
+  - Same change in pce_ST, pce_MAC and v86_PC; each project has its own entry.
+
 - 2026-12-30: the Neon Deck page is the main view. Request (user): the deck is
   the main view in the four projects, and the former page stays as an
   alternative. Decision (user): rename the files, no `deck.html` is kept, and

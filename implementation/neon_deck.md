@@ -61,7 +61,10 @@ to the file in `neon-deck-starter` at commit `5360274`. `neon-deck.js` is the
 bundle of commit `fb83a44` (2026-12-20). It has the panel header style of
 commit `f6636b5` (`DeckAppConfig.panelHeaderStyle`, `"band"` or `"tab"`;
 `NOTES.md`, entry of 2026-12-19) and popups that stay in view in a scrolled
-window (`NOTES.md`, entry of 2026-12-20).
+window (`NOTES.md`, entry of 2026-12-20). Since 2026-12-30 it also has the
+layout that follows the window (`fitPanels`, `fitLayout()`,
+`NeonDeck.isLayoutFitted()`; `NOTES.md`, entry of 2026-12-30), built from the
+`neon-deck-starter` commit `4795963`.
 
 ## 2. Design rules
 
@@ -235,12 +238,20 @@ order then gives the stacking.
   not cause a horizontal one. The screen follows the window height, so it
   stays in view; in EMULATION the low-row panels open over the bottom of the
   screen.
-- `applyLayoutPreset(name)` calls `layoutManager.applyPanelLayout()`,
-  `syncPanelBoundComponents()` and `saveLayoutState()`, and stores the name
-  in `a8e_deck_layout_preset`.
-- Neon Deck restores a saved layout at start. A new panel that is not in the
-  saved state gets its default rectangle and is hidden in the WORK preset.
-  Choose the preset again to reset the layout.
+- `applyLayoutPreset(name)` sets the preset in use, calls Neon Deck's
+  `fitLayout()` and stores the name in `a8e_deck_layout_preset`.
+- The configuration gives `fitPanels(view)`: `defaultPanels` of the preset in
+  use for `view.width` x `view.height` (the window). Neon Deck calls it at
+  start and on each new window size (fullscreen on and off, a maximized or
+  resized window), so the panels fill the window. A refit changes only the
+  rectangles: a panel opened or closed from PANELS stays so.
+- When the user drags or resizes a panel, the layout stops following the
+  window (`NeonDeck.isLayoutFitted()` is false). Choose the preset again to
+  fit it to the window.
+- Neon Deck restores a saved layout at start. A layout saved before
+  2026-12-30 has no `layoutFitted`: it is kept and does not follow the window
+  until a preset is chosen again. A new panel that is not in the saved state
+  gets its default rectangle and is hidden in the WORK preset.
 
 ### 4.6 App creation
 
@@ -333,6 +344,8 @@ Repository tests (`npm run test:deck`):
 - `jsA8E/tests/deck_layout.test.js` (Node only): every panel of every
   preset inside the canvas at its minimum size, in 10 window sizes; no
   overlap between the visible panels; the rule of each column.
+- `jsA8E/tests/deck_layout_refit.test.js` (Chrome): DEVELOP follows a larger
+  window and the window again; a panel the user drags stops it; WORK fits again.
 - `jsA8E/tests/deck_panel_order.test.js`, `deck_snapshot_panel.test.js`
   and `deck_page_scroll.test.js` (harness in `jsA8E/tests/deck_cdp.js`)
   start their own server and Chrome: a panel opened from its launcher is on
