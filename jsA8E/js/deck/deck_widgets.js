@@ -1,4 +1,4 @@
-// Canvas widgets for the experimental Neon Deck page (deck.html).
+// Canvas widgets for the Neon Deck page (index.html), the main view.
 //
 // These widgets extend the Neon Deck set with what jsA8E needs: stateful
 // toolbar buttons, a selectable file list, the Atari 800 XL keyboard, and a
@@ -294,7 +294,7 @@
   }
 
   // -------------------------------------------------------------------
-  // Atari 800 XL keyboard: same keys, codes, and SDL symbols as index.html.
+  // Atari 800 XL keyboard: same keys, codes, and SDL symbols as classic.html.
 
   function k(main, key, code, opts) {
     return Object.assign({ main: main, key: key, code: code, w: 1 }, opts || {});
@@ -441,7 +441,7 @@
     setShift(active) {
       if (this.modifiers.shift === active) return;
       this.modifiers.shift = active;
-      // The emulator tracks Shift as its own key, as in index.html.
+      // The emulator tracks Shift as its own key, as in classic.html.
       this.machine.virtualKey(active, { key: "Shift", code: "ShiftLeft" },
         { shift: active }, "modifier:shift");
     }
@@ -474,7 +474,7 @@
       const held = this.held;
       this.held = null;
       this.machine.virtualKey(false, held.entry.def, held.modifiers, held.token);
-      // Shift and Control latch for one key, as on the index.html keyboard.
+      // Shift and Control latch for one key, as on the classic.html keyboard.
       if (held.modifiers.shift) this.setShift(false);
       if (held.modifiers.ctrl) this.modifiers.ctrl = false;
     }
@@ -485,7 +485,7 @@
   }
 
   // -------------------------------------------------------------------
-  // Joystick: arrow keys and Left Control, as on the index.html CX40.
+  // Joystick: arrow keys and Left Control, as on the classic.html CX40.
 
   const JOY_DIRECTIONS = {
     up: { key: "ArrowUp", code: "ArrowUp", sdl: 273 },

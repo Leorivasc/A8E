@@ -1,6 +1,6 @@
 "use strict";
 
-// The SNAPSHOTS panel of the Neon Deck page (deck.html) at its minimum size: the buttons
+// The SNAPSHOTS panel of the Neon Deck page (index.html) at its minimum size: the buttons
 // and every text line must be inside the panel, with no overlap and no cut text. Before
 // the fix the four buttons took four rows and the quick-slot line was below the panel.
 // In a short window the panel itself must stay inside the canvas.

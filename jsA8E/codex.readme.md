@@ -61,7 +61,7 @@ This file is a handoff note for the next session.
 
 ## Relevant files
 
-- `jsA8E/index.html`
+- `jsA8E/classic.html`
 - `jsA8E/js/app/ui.js`
 - `jsA8E/js/core/app_proxy.js`
 - `jsA8E/js/core/atari.js`

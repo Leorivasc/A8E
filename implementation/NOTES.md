@@ -1,5 +1,36 @@
 # NOTES.md
 
+- 2026-12-30: the Neon Deck page is the main view. Request (user): the deck is
+  the main view in the four projects, and the former page stays as an
+  alternative. Decision (user): rename the files, no `deck.html` is kept, and
+  every reference points to the new names.
+  - Change: `jsA8E/deck.html` is now `jsA8E/index.html` (title `jsA8E`, no more
+    "experimental"); the former `index.html` is `jsA8E/classic.html` (title
+    `jsA8E (classic view)`). The folder URL (the web demo `.../jsA8E/`) and the
+    desktop app (`frontendDist` `../jsA8E`) open the deck with no other change.
+    The deck's MACHINE panel has a CLASSIC button (after FULLSCREEN, so no list
+    covers it and no row is added): after a confirmation it opens
+    `classic.html` with the same URL options. The classic view has a deck
+    link, `#linkDeckView`, next to the layout buttons (style `.viewSwitchLink`
+    in `style.css`; hidden below 600 px with the layout buttons). The deck
+    storage keys do not depend on the file name (`pageKey` `jsa8e_deck`).
+  - Comments in `js/deck/*` and the tests now say `classic.html` for the
+    classic view and `index.html` for the deck. The deck test harness
+    (`tests/deck_cdp.js`) serves `index.html` for a folder and opens `/`.
+    `headless.js` is not changed: its `http://localhost/jsA8E/index.html` is
+    only the address of the simulated page.
+  - Test: `jsA8E/tests/deck_view_switch.test.js` (new, Chrome, in
+    `npm run test:deck`): `/` opens the deck; CLASSIC and OK open
+    `classic.html`; its deck link opens the deck again.
+  - Results (Chrome and Node 22 in WSL): `npm run test:deck`, the eight deck
+    tests passed; every test of `test:automation` passed or was skipped (no
+    Atari ROMs). On Windows Node 24, `remote_library_metadata.test.js` stops
+    with a libuv assertion (`src\win\async.c`); this change does not touch it.
+  - Same change in pce_ST, pce_MAC and v86_PC (`web/index.html` is the deck,
+    `web/classic.html` the classic view); each project has its own entry.
+  - Not verified: the desktop app (Tauri) itself, a real phone, Firefox and
+    Safari. The published demo changes only when the user publishes it.
+
 - 2026-12-20 (branch `neon_deck`): deck popups stay in view in a scrolled
   window. Request (user): in `neon-deck-starter`'s new visual tester, the
   alert and confirm popups moved the page to the top; the user asked for a

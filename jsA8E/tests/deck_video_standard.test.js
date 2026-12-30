@@ -1,11 +1,11 @@
 "use strict";
 
-// The video standard (NTSC or PAL) chosen on the Neon Deck page (deck.html) must reach the
+// The video standard (NTSC or PAL) chosen on the Neon Deck page (index.html) must reach the
 // emulated machine, with the emulator in the worker and on the main thread (the main
 // thread is the default in Firefox and in the desktop app). Bug: on the main thread the
 // machine always started in NTSC. hw.js fixes the standard when atari.js loads and reads
-// it from window.A8E_BOOT_OPTIONS (or the URL); index.html sets that object from the
-// stored preference before the core scripts, deck.html did not.
+// it from window.A8E_BOOT_OPTIONS (or the URL); classic.html sets that object from the
+// stored preference before the core scripts, the deck page did not.
 //
 // The machine's standard is read from GTIA's PAL register ($D014: 0x01 PAL, 0x0F NTSC).
 // Uses the harness of tests/deck_cdp.js (headless Chrome; SKIP without it).

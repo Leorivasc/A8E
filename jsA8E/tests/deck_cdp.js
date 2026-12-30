@@ -1,6 +1,6 @@
 "use strict";
 
-// Shared harness of the Neon Deck page tests (deck.html) in a real headless Chrome:
+// Shared harness of the Neon Deck page tests (index.html) in a real headless Chrome:
 // a static server, Chrome with the DevTools protocol, and a page with evaluate, waitFor
 // and click. It uses only Node's standard library (Node 22 or newer, for the built-in
 // WebSocket). openDeck() returns null when there is no Chrome (the caller prints SKIP;
@@ -34,7 +34,8 @@ function findChrome() {
 function startServer() {
   const server = http.createServer(function (req, res) {
     const urlPath = decodeURIComponent(new URL(req.url, "http://localhost").pathname);
-    const file = path.normalize(path.join(ROOT, urlPath));
+    // A folder serves its index.html, as a web server does (the deck is the main view).
+    const file = path.normalize(path.join(ROOT, urlPath.endsWith("/") ? urlPath + "index.html" : urlPath));
     if (!file.startsWith(ROOT) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
       res.writeHead(404);
       res.end();
@@ -95,7 +96,7 @@ function connect(url) {
   });
 }
 
-// Opens deck.html and waits for the deck. Returns { page, evaluate, waitFor, click, close },
+// Opens the folder (index.html, the deck) and waits for the deck. Returns { page, evaluate, waitFor, click, close },
 // or null without Chrome. page(method, params) sends a DevTools command to the page.
 async function openDeck(testName) {
   const binary = findChrome();
@@ -140,7 +141,7 @@ async function openDeck(testName) {
       await page("Input.dispatchMouseEvent", { type: "mouseReleased", x: point.x, y: point.y, button: "left", buttons: 0, clickCount: 1 });
     };
     await page("Page.enable");
-    await page("Page.navigate", { url: "http://127.0.0.1:" + server.address().port + "/deck.html" });
+    await page("Page.navigate", { url: "http://127.0.0.1:" + server.address().port + "/" });
     await waitFor("window.DeckAppMainLoop && DeckAppMainLoop.layoutManager && DeckAppMainLoop.panelWidgets.length > 0 && document.querySelector('#cnv canvas.p5Canvas')", "the deck");
     return { page: page, evaluate: evaluate, waitFor: waitFor, click: click, close: close };
   } catch (error) {

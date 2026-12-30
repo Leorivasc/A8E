@@ -1,11 +1,11 @@
-// Emulator bridge for the experimental Neon Deck page (deck.html).
+// Emulator bridge for the Neon Deck page (index.html), the main view.
 //
 // This file owns every DOM-side part of the deck page: the emulator screen
 // canvas (laid over the p5 canvas), physical keyboard input, file pickers,
 // downloads, ROM persistence, and the emulator app instance. The Neon Deck
 // panels only call the actions exposed on window.A8EDeckMachine and read its
 // state each frame. It reuses the same app, ROM library, snapshot storage,
-// and localStorage preference keys as index.html.
+// and localStorage preference keys as classic.html.
 (function () {
   "use strict";
 
@@ -89,7 +89,7 @@
   }
 
   // ---------------------------------------------------------------------
-  // Preferences shared with index.html.
+  // Preferences shared with classic.html.
 
   function readStorage(key) {
     try {
@@ -184,7 +184,7 @@
     return dot >= 0 ? text.slice(dot).toLowerCase() : "";
   }
 
-  // Same ZIP rule as index.html: the first ATR, else the first XEX.
+  // Same ZIP rule as classic.html: the first ATR, else the first XEX.
   async function resolveDiskFile(file) {
     const raw = await Util.readFileAsArrayBuffer(file);
     if (extensionOf(file.name) !== ".zip") return { buffer: raw, name: file.name };
@@ -321,7 +321,7 @@
   }
 
   // ---------------------------------------------------------------------
-  // App creation (worker first, then WebGL, then 2D, as in index.html).
+  // App creation (worker first, then WebGL, then 2D, as in classic.html).
 
   function createApp(options) {
     return window.A8EApp.create(options);
@@ -357,7 +357,7 @@
     }
 
     let gl = null;
-    // a8e_renderer=2d forces the Canvas 2D path, as in index.html.
+    // a8e_renderer=2d forces the Canvas 2D path, as in classic.html.
     const allowGl = state.renderer !== "2d";
     const glOptions = {
       alpha: true,
@@ -618,7 +618,7 @@
     }
   }
 
-  // D1: with reboot (as the index.html disk button), or any drive without.
+  // D1: with reboot (as the classic.html disk button), or any drive without.
   async function openDisk(slot, autostart) {
     const files = await pickFiles(".atr,.xex,.zip", false);
     if (!files.length) return;
@@ -841,7 +841,7 @@
     return { enabled: true, profile: preference.slice(0, 6), page: preference.endsWith("-d700") ? 0xd740 : 0xd640 };
   }
 
-  // A reset applies the new VBXE memory map cleanly, as in index.html.
+  // A reset applies the new VBXE memory map cleanly, as in classic.html.
   function setVbxe(value) {
     const next = normalizeVbxe(value) || "off";
     if (next === state.vbxe) return;
@@ -981,7 +981,7 @@
   }
 
   // ---------------------------------------------------------------------
-  // Snapshots: same IndexedDB quick slot as the index.html snapshot panel.
+  // Snapshots: same IndexedDB quick slot as the classic.html snapshot panel.
 
   function openSnapshotDb() {
     return new Promise(function (resolve, reject) {
@@ -1149,7 +1149,7 @@
     if (hostFs && hostFs.deleteFile(name)) log("HOSTFS", "Deleted " + name);
   }
 
-  // Same direct-loader rule as the index.html HostFS play action.
+  // Same direct-loader rule as the classic.html HostFS play action.
   function runHostXex(name) {
     const hostFs = getHostFs();
     const data = hostFs && hostFs.readFile(name);
@@ -1294,7 +1294,7 @@
     return libraryAction(libraryCall("purgeTrash", entry.id), "Purged " + entry.name);
   }
 
-  // Package export and import use the same .a8e format as index.html.
+  // Package export and import use the same .a8e format as classic.html.
   function exportLibrary(workspaceOnly) {
     const method = workspaceOnly ? "exportWorkspacePackage" : "exportPackage";
     const fileName = workspaceOnly ? "workspace.a8e" : "library.a8e";
@@ -1342,7 +1342,7 @@
   }
 
   // ---------------------------------------------------------------------
-  // Assembler: source files live on H:, as in the index.html editor.
+  // Assembler: source files live on H:, as in the classic.html editor.
 
   function assemble(sourceText, sourceName, runAfter) {
     const hostFs = getHostFs();

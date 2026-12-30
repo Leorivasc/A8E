@@ -1,6 +1,6 @@
 "use strict";
 
-// The panel headers of the Neon Deck page (deck.html) are drawn as a solid tab in the
+// The panel headers of the Neon Deck page (index.html) are drawn as a solid tab in the
 // frame color, from the top-left corner, as wide as the label, with a diagonal right edge.
 // They are not a full-width translucent strip ("band"). deck_conf.js chooses the style
 // with DeckAppConfig.panelHeaderStyle.
