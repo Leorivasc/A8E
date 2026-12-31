@@ -1,5 +1,31 @@
 # NOTES.md
 
+- 2026-12-30: bug, the deck's library EXPORT downloaded a 9-byte `.a8e` file
+  with the text "undefined". Report (user): "export full library" gives one
+  `.a8e` file that holds "undefined".
+  - Cause: `js/deck/deck_machine.js` `exportLibrary` read `result.bytes`. Only
+    the worker proxy (`js/core/app_proxy.js`) gives `bytes`; the library on
+    the main thread (`js/core/disk_library.js`) gives an ArrayBuffer in
+    `buffer`, and `new Blob([undefined])` is the text "undefined". The main
+    thread is used in Firefox (default), in the desktop app (Tauri), without
+    OffscreenCanvas, and with `?a8e_no_worker=1`. Chrome uses the worker, so
+    it was not seen there. `classic.html` was not affected: its
+    `packageBytes` takes both.
+  - Fix: `packageBytes(result)` in `deck_machine.js` (bytes, else
+    `new Uint8Array(buffer)`, else an error in the DATA FEED). Generic: EXPORT
+    and WORKSPACE both use it.
+  - Test: `jsA8E/tests/deck_library_export.test.js` (new, Chrome, in
+    `npm run test:deck`): EXPORT and WORKSPACE give a ZIP file (`PK\3\4`) with
+    the worker and on the main thread. Before the fix it failed: "main thread
+    library.a8e: a ZIP package, got {... size: 9, head: [117,110,100,101]}".
+  - Results (Chrome and Node 22 in WSL): `npm run test:deck`, the ten deck
+    tests passed.
+  - Not verified: Firefox and the desktop app themselves (the test uses the
+    same main-thread path with `?a8e_no_worker=1`).
+  - Same bug in pce_ST, pce_MAC and v86_PC: there the deck's library is always
+    on the main thread, so EXPORT always gave "undefined". Fixed there too;
+    each project has its own entry.
+
 - 2026-12-30: the layout preset follows the window. Request (user): when the
   window goes to fullscreen and back, the preset (EMULATION, WORK, DEVELOP)
   fits the new size. Decision (user): make it an automatic feature of Neon
