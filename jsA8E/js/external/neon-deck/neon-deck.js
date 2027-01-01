@@ -5189,6 +5189,1247 @@ class DeckTextArea extends window.DeckWidget {
 window.DeckTextArea = DeckTextArea;
 
 
+// ---- lib/widgets/deck_code_editor.js ----
+/**
+ * Multi-line code editor for canvas panels.
+ *
+ * DeckCodeEditor extends DeckTextArea. It uses a monospace font and does not wrap lines:
+ * a long line scrolls horizontally. It adds a gutter (line numbers, markers, and optional
+ * text for each line), token colors from a page-owned tokenizer, line highlights,
+ * indentation with Tab, undo and redo, find and replace, and pointer information for
+ * the word under the pointer.
+ *
+ * Lines are numbered from 1. Columns are numbered from 1. A text index is a position in
+ * the full value, from 0.
+ *
+ * The editor does not know a programming language. The page gives the language rules:
+ * `tokenize` gives the colors, `hoverText` gives the tooltip text, and `onWordClick`
+ * receives Ctrl+click on a word.
+ */
+class DeckCodeEditor extends DeckTextArea {
+    /**
+     * Creates a code editor.
+     * @param {number} x - Left coordinate.
+     * @param {number} y - Top coordinate.
+     * @param {number} [w=360] - Width.
+     * @param {number} [h=220] - Height.
+     * @param {string} [value=""] - Initial text.
+     * @param {Object} [opts] - Optional settings.
+     * @param {string} [opts.font="monospace"] - Font name. Use a monospace font.
+     * @param {boolean} [opts.lineNumbers=true] - Show line numbers in the gutter.
+     * @param {number} [opts.tabSize=4] - Columns of one indentation step.
+     * @param {number[]} [opts.tabStops] - Columns where Tab stops (from 1), before tabSize applies.
+     * @param {boolean} [opts.autoIndent=true] - Enter copies the indentation of the line.
+     * @param {function(string): Array<Object>} [opts.tokenize] - Returns color runs for one line.
+     * @param {function(number): string} [opts.gutterText] - Returns extra gutter text for a line.
+     * @param {number} [opts.gutterTextWidth=0] - Characters reserved for gutterText.
+     * @param {function(Object): string} [opts.hoverText] - Returns tooltip text for a word.
+     * @param {function(number): void} [opts.onGutterClick] - Receives the line of a gutter click.
+     * @param {function(Object): void} [opts.onWordClick] - Receives Ctrl+click word information.
+     * @param {RegExp} [opts.wordPattern] - Matches one character of a word.
+     * @param {number} [opts.undoLimit=200] - Maximum undo steps.
+     */
+    constructor(x, y, w = 360, h = 220, value = "", opts = {}) {
+        super(x, y, w, h, value, { maxLength: 500000, lineHeight: 15, ...opts });
+        this.font = opts.font || "monospace";
+        this.lineNumbers = opts.lineNumbers !== false;
+        this.tabSize = Math.max(1, opts.tabSize || 4);
+        this.tabStops = (Array.isArray(opts.tabStops) ? opts.tabStops : [])
+            .map((stop) => Math.floor(stop) - 1)
+            .filter((stop) => stop > 0)
+            .sort((a, b) => a - b);
+        this.autoIndent = opts.autoIndent !== false;
+        this.tokenize = opts.tokenize || null;
+        this.gutterText = opts.gutterText || null;
+        this.gutterTextWidth = Math.max(0, opts.gutterTextWidth || 0);
+        this.hoverText = opts.hoverText || null;
+        this.onGutterClick = opts.onGutterClick || null;
+        this.onWordClick = opts.onWordClick || null;
+        this.wordPattern = opts.wordPattern || /[\w$.@]/;
+        this.undoLimit = Math.max(1, opts.undoLimit || 200);
+        this.scrollColumn = 0;
+        this.lineMarkers = new Map();
+        this.lineHighlights = new Map();
+        this.lineCache = null;
+        this.runCache = new Map();
+        this.hoverTooltip = null;
+        this.hoverKey = "";
+        this.lastQuery = null;
+        this.value = this.expandTabs(this.value);
+        this.cursorIndex = 0;
+        this.clearSelection();
+        this.clearHistory();
+    }
+
+    // ---- Text model --------------------------------------------------------
+
+    /**
+     * Returns one record for each source line. Lines do not wrap.
+     * @param {string[]} [precomputedLines] - Optional display lines.
+     * @returns {Array<{index:number,start:number,end:number}>} Line records.
+     */
+    getDisplayLineRecords(precomputedLines) {
+        if (precomputedLines) {
+            return super.getDisplayLineRecords(precomputedLines);
+        }
+
+        if (this.lineCache && this.lineCache.value === this.value) {
+            return this.lineCache.records;
+        }
+
+        const records = [];
+        let start = 0;
+        for (const line of this.value.split("\n")) {
+            records.push({ index: records.length, start, end: start + line.length });
+            start += line.length + 1;
+        }
+        this.lineCache = { value: this.value, records };
+        return records;
+    }
+
+    /**
+     * Returns the number of lines.
+     * @returns {number} Line count.
+     */
+    getLineCount() {
+        return this.getDisplayLineRecords().length;
+    }
+
+    /**
+     * Returns the text of one line.
+     * @param {number} lineNumber - Line, from 1.
+     * @returns {string} Line text, or "" when the line does not exist.
+     */
+    getLineText(lineNumber) {
+        const record = this.getDisplayLineRecords()[lineNumber - 1];
+        return record ? this.value.slice(record.start, record.end) : "";
+    }
+
+    /**
+     * Converts a text index to a line and a column.
+     * @param {number} index - Text index, from 0.
+     * @returns {{line:number,column:number}} Position, both from 1.
+     */
+    getPositionFromIndex(index) {
+        const records = this.getDisplayLineRecords();
+        const target = constrain(index, 0, this.value.length);
+        let low = 0;
+        let high = records.length - 1;
+        while (low < high) {
+            const middle = Math.ceil((low + high) / 2);
+            if (records[middle].start <= target) {
+                low = middle;
+            } else {
+                high = middle - 1;
+            }
+        }
+        return { line: low + 1, column: target - records[low].start + 1 };
+    }
+
+    /**
+     * Converts a line and a column to a text index.
+     * @param {number} lineNumber - Line, from 1.
+     * @param {number} [column=1] - Column, from 1. A column after the line end gives the line end.
+     * @returns {number} Text index.
+     */
+    getIndexFromPosition(lineNumber, column = 1) {
+        const records = this.getDisplayLineRecords();
+        const record = records[constrain(lineNumber - 1, 0, records.length - 1)];
+        return record.start + constrain(column - 1, 0, record.end - record.start);
+    }
+
+    /**
+     * Returns the cursor position.
+     * @returns {{line:number,column:number}} Position, both from 1.
+     */
+    getCursorPosition() {
+        return this.getPositionFromIndex(this.cursorIndex);
+    }
+
+    /**
+     * Returns the word at a text index.
+     * @param {number} index - Text index.
+     * @returns {Object|null} { word, start, end, line, column }, or null when there is no word.
+     */
+    getWordAt(index) {
+        const isWordChar = (char) => Boolean(char) && char !== "\n" && this.wordPattern.test(char);
+        let start = constrain(index, 0, this.value.length);
+        if (!isWordChar(this.value[start]) && isWordChar(this.value[start - 1])) {
+            start -= 1;
+        }
+        if (!isWordChar(this.value[start])) {
+            return null;
+        }
+        let end = start;
+        while (start > 0 && isWordChar(this.value[start - 1])) start -= 1;
+        while (end < this.value.length && isWordChar(this.value[end])) end += 1;
+        const position = this.getPositionFromIndex(start);
+        return { word: this.value.slice(start, end), start, end, line: position.line, column: position.column };
+    }
+
+    /**
+     * Returns the text position under a canvas point.
+     * @param {number} mx - Pointer x coordinate.
+     * @param {number} my - Pointer y coordinate.
+     * @returns {Object|null} { line, column, index, word }, or null outside the text lane.
+     */
+    getInfoAtPoint(mx, my) {
+        const lane = this.getTextLane();
+        if (mx < lane.x || mx > lane.x + lane.w || my < this.y + this.padding || my > this.y + this.h - this.padding) {
+            return null;
+        }
+
+        const row = Math.floor((my - this.y - this.padding) / this.lineHeight);
+        const records = this.getDisplayLineRecords();
+        const record = records[this.scrollLine + row];
+        if (!record) {
+            return null;
+        }
+
+        const column = Math.floor((mx - lane.x) / this.getCharWidth()) + this.scrollColumn;
+        const index = record.start + Math.min(column, record.end - record.start);
+        const insideLine = column < record.end - record.start;
+        const word = insideLine ? this.getWordAt(index) : null;
+        return { line: record.index + 1, column: column + 1, index, word: word && index < word.end ? word : null };
+    }
+
+    // ---- Markers, highlights, and cursor moves ----------------------------
+
+    /**
+     * Sets or clears the gutter marker of a line.
+     * @param {number} lineNumber - Line, from 1.
+     * @param {string|number[]|null} colorValue - Theme color name (such as "pink") or [r, g, b]; null clears it.
+     * @returns {void}
+     */
+    setLineMarker(lineNumber, colorValue) {
+        if (colorValue) {
+            this.lineMarkers.set(lineNumber, colorValue);
+        } else {
+            this.lineMarkers.delete(lineNumber);
+        }
+    }
+
+    /**
+     * Returns the gutter markers.
+     * @returns {Map<number, string|number[]>} Line to color.
+     */
+    getLineMarkers() {
+        return new Map(this.lineMarkers);
+    }
+
+    /**
+     * Removes all gutter markers.
+     * @returns {void}
+     */
+    clearLineMarkers() {
+        this.lineMarkers.clear();
+    }
+
+    /**
+     * Sets or clears the background highlight of a line.
+     * @param {number} lineNumber - Line, from 1.
+     * @param {string|number[]|null} colorValue - Theme color name or [r, g, b]; null clears it.
+     * @returns {void}
+     */
+    setLineHighlight(lineNumber, colorValue) {
+        if (colorValue) {
+            this.lineHighlights.set(lineNumber, colorValue);
+        } else {
+            this.lineHighlights.delete(lineNumber);
+        }
+    }
+
+    /**
+     * Returns the line highlights.
+     * @returns {Map<number, string|number[]>} Line to color.
+     */
+    getLineHighlights() {
+        return new Map(this.lineHighlights);
+    }
+
+    /**
+     * Removes all line highlights.
+     * @returns {void}
+     */
+    clearLineHighlights() {
+        this.lineHighlights.clear();
+    }
+
+    /**
+     * Moves the cursor to the start of a line and shows the line near the middle.
+     * @param {number} lineNumber - Line, from 1.
+     * @param {Object} [opts] - Optional behavior.
+     * @param {boolean} [opts.select=false] - Select the full line.
+     * @returns {void}
+     */
+    goToLine(lineNumber, opts = {}) {
+        const records = this.getDisplayLineRecords();
+        const record = records[constrain(lineNumber - 1, 0, records.length - 1)];
+        this.cursorIndex = record.start;
+        this.clearSelection();
+        if (opts.select) {
+            this.selectionFocus = record.end;
+            this.cursorIndex = record.end;
+        }
+        this.scrollLine = record.index - Math.floor(this.getVisibleLineCount() / 2);
+        this.constrainScroll();
+        this.scrollColumn = 0;
+        this.scrollCursorIntoView();
+    }
+
+    /**
+     * Selects a text range.
+     * @param {number} start - Start index.
+     * @param {number} end - End index. The cursor goes here.
+     * @returns {void}
+     */
+    setSelectionRange(start, end) {
+        this.selectionAnchor = constrain(start, 0, this.value.length);
+        this.selectionFocus = constrain(end, 0, this.value.length);
+        this.cursorIndex = this.selectionFocus;
+        this.scrollCursorIntoView();
+    }
+
+    // ---- Editing -----------------------------------------------------------
+
+    /**
+     * Sets the text. Tabs become spaces. The undo history is cleared, unless keepHistory.
+     * @param {string} value - New text.
+     * @param {Object} [opts] - DeckTextArea setValue options, and keepHistory.
+     * @param {boolean} [opts.keepHistory=false] - Keep the history and make this change undoable.
+     * @returns {void}
+     */
+    setValue(value, opts = {}) {
+        if (opts.keepHistory) {
+            this.beginEdit("set");
+        }
+        super.setValue(this.expandTabs(String(value)), opts);
+        if (opts.keepHistory && opts.emitChange === false) {
+            this.recordEdit();
+        }
+        if (!opts.keepHistory) {
+            this.clearHistory();
+        }
+    }
+
+    /**
+     * Inserts text at the cursor. Tabs become spaces.
+     * @param {string} textValue - Text to insert.
+     * @returns {void}
+     */
+    insertText(textValue) {
+        const single = textValue.length === 1 && textValue !== "\n" && !this.hasSelection();
+        this.beginEdit(single ? "type" : "insert");
+        const start = this.hasSelection() ? this.getSelectionRange().start : this.cursorIndex;
+        super.insertText(this.expandTabs(textValue, start - this.getLineStart(start)));
+    }
+
+    /**
+     * Deletes the character before the cursor.
+     * @returns {void}
+     */
+    deleteBeforeCursor() {
+        this.beginEdit(this.hasSelection() ? "insert" : "delete");
+        super.deleteBeforeCursor();
+    }
+
+    /**
+     * Deletes the character after the cursor.
+     * @returns {void}
+     */
+    deleteAfterCursor() {
+        this.beginEdit(this.hasSelection() ? "insert" : "delete");
+        super.deleteAfterCursor();
+    }
+
+    /**
+     * Deletes the selected text.
+     * @param {boolean} [emit=true] - Whether to emit change callbacks.
+     * @returns {boolean} True when text was deleted.
+     */
+    deleteSelection(emit = true) {
+        if (emit) {
+            this.beginEdit("insert");
+        }
+        return super.deleteSelection(emit);
+    }
+
+    /**
+     * Replaces the selection (or inserts at the cursor) with text. One undo step.
+     * @param {string} textValue - New text.
+     * @returns {void}
+     */
+    replaceSelection(textValue) {
+        if (!this.editable) {
+            return;
+        }
+        this.beginEdit("insert");
+        super.insertText(this.expandTabs(String(textValue)));
+    }
+
+    /**
+     * Inserts a line break. With autoIndent, the new line gets the indentation of the line.
+     * @returns {void}
+     */
+    insertNewLine() {
+        const lineText = this.value.slice(this.getLineStart(this.cursorIndex), this.cursorIndex);
+        const indent = this.autoIndent ? (lineText.match(/^ */) || [""])[0] : "";
+        this.beginEdit("insert");
+        super.insertText("\n" + indent);
+    }
+
+    /**
+     * Tab: inserts spaces to the next tab stop, or indents the selected lines.
+     * Shift+Tab: removes one indentation step from the selected lines (or the cursor line).
+     * @param {boolean} outdent - True for Shift+Tab.
+     * @returns {void}
+     */
+    indent(outdent) {
+        if (!this.editable) {
+            return;
+        }
+
+        const range = this.getSelectionRange();
+        const startLine = this.getPositionFromIndex(range.start).line;
+        let endLine = this.getPositionFromIndex(range.end).line;
+        if (endLine > startLine && this.getPositionFromIndex(range.end).column === 1) {
+            endLine -= 1;
+        }
+
+        if (!outdent && startLine === endLine) {
+            const column = this.cursorIndex - this.getLineStart(this.cursorIndex);
+            this.beginEdit("insert");
+            super.insertText(" ".repeat(this.getNextTabStop(column) - column));
+            return;
+        }
+
+        const records = this.getDisplayLineRecords();
+        const lines = this.value.split("\n");
+        for (let line = startLine; line <= endLine; line += 1) {
+            const text = lines[line - 1];
+            lines[line - 1] = outdent ? text.replace(new RegExp(`^ {1,${this.tabSize}}`), "") : " ".repeat(this.tabSize) + text;
+        }
+        const nextValue = lines.join("\n");
+        if (nextValue === this.value) {
+            return;
+        }
+
+        const hadSelection = this.hasSelection();
+        const cursorLine = this.getPositionFromIndex(this.cursorIndex);
+        const lengthBefore = records[cursorLine.line - 1].end - records[cursorLine.line - 1].start;
+        this.beginEdit("indent");
+        this.value = nextValue;
+        const blockStart = this.getIndexFromPosition(startLine, 1);
+        const blockEnd = this.getIndexFromPosition(endLine, Infinity);
+        if (hadSelection) {
+            this.selectionAnchor = blockStart;
+            this.selectionFocus = blockEnd;
+            this.cursorIndex = blockEnd;
+        } else {
+            const lengthAfter = this.getLineText(cursorLine.line).length;
+            const column = Math.max(1, cursorLine.column + lengthAfter - lengthBefore);
+            this.cursorIndex = this.getIndexFromPosition(cursorLine.line, column);
+            this.clearSelection();
+        }
+        this.emitChange();
+        this.scrollCursorIntoView();
+    }
+
+    /**
+     * Replaces tabs with spaces up to the next tab stop.
+     * @param {string} textValue - Text.
+     * @param {number} [startColumn=0] - Column (from 0) where the text starts.
+     * @returns {string} Text without tabs.
+     */
+    expandTabs(textValue, startColumn = 0) {
+        if (textValue.indexOf("\t") < 0) {
+            return textValue;
+        }
+
+        let column = startColumn;
+        let result = "";
+        for (const char of textValue) {
+            if (char === "\t") {
+                const next = this.getNextTabStop(column);
+                result += " ".repeat(next - column);
+                column = next;
+            } else {
+                result += char;
+                column = char === "\n" ? 0 : column + 1;
+            }
+        }
+        return result;
+    }
+
+    /**
+     * Returns the next tab stop after a column.
+     * @param {number} column - Column, from 0.
+     * @returns {number} Tab stop column, from 0.
+     */
+    getNextTabStop(column) {
+        for (const stop of this.tabStops) {
+            if (stop > column) {
+                return stop;
+            }
+        }
+        return column + this.tabSize - (column % this.tabSize);
+    }
+
+    // ---- Undo and redo -----------------------------------------------------
+
+    /**
+     * Removes all undo and redo steps.
+     * @returns {void}
+     */
+    clearHistory() {
+        this.undoStack = [];
+        this.redoStack = [];
+        this.savedState = this.captureState();
+        this.lastEditKind = "";
+        this.lastEditAt = 0;
+        this.pendingEdit = null;
+    }
+
+    /**
+     * Returns whether an undo step exists.
+     * @returns {boolean} True when undo can run.
+     */
+    canUndo() {
+        return this.undoStack.length > 0;
+    }
+
+    /**
+     * Returns whether a redo step exists.
+     * @returns {boolean} True when redo can run.
+     */
+    canRedo() {
+        return this.redoStack.length > 0;
+    }
+
+    /**
+     * Undoes the last edit.
+     * @returns {boolean} True when an edit was undone.
+     */
+    undo() {
+        if (!this.editable || !this.undoStack.length) {
+            return false;
+        }
+        this.redoStack.push(this.captureState());
+        this.restoreState(this.undoStack.pop());
+        return true;
+    }
+
+    /**
+     * Redoes the last undone edit.
+     * @returns {boolean} True when an edit was redone.
+     */
+    redo() {
+        if (!this.editable || !this.redoStack.length) {
+            return false;
+        }
+        this.undoStack.push(this.captureState());
+        this.restoreState(this.redoStack.pop());
+        return true;
+    }
+
+    /**
+     * Starts an edit. The change is recorded when emitChange runs.
+     * @param {string} kind - "type", "delete", "insert", "indent", or "set".
+     * @returns {void}
+     */
+    beginEdit(kind) {
+        if (!this.pendingEdit) {
+            this.pendingEdit = { kind, cursorIndex: this.cursorIndex };
+        }
+    }
+
+    /**
+     * Records the pending edit as an undo step. Typing (or deleting) at the same place
+     * within one second is one step.
+     * @returns {void}
+     */
+    recordEdit() {
+        const edit = this.pendingEdit || { kind: "insert", cursorIndex: this.cursorIndex };
+        this.pendingEdit = null;
+        if (this.savedState.value === this.value) {
+            this.savedState = this.captureState();
+            return;
+        }
+
+        const now = Date.now();
+        const joins = (edit.kind === "type" || edit.kind === "delete") &&
+            edit.kind === this.lastEditKind &&
+            now - this.lastEditAt < 1000 &&
+            edit.cursorIndex === this.savedState.cursorIndex;
+        if (!joins) {
+            this.undoStack.push(this.savedState);
+            if (this.undoStack.length > this.undoLimit) {
+                this.undoStack.shift();
+            }
+        }
+        this.redoStack = [];
+        this.lastEditKind = edit.kind;
+        this.lastEditAt = now;
+        this.savedState = this.captureState();
+    }
+
+    /**
+     * Records the edit, then calls onChange.
+     * @returns {void}
+     */
+    emitChange() {
+        if (!this.restoringState) {
+            this.recordEdit();
+        }
+        super.emitChange();
+    }
+
+    /**
+     * Returns the text and the cursor.
+     * @returns {Object} State.
+     */
+    captureState() {
+        return { value: this.value, cursorIndex: this.cursorIndex, selectionAnchor: this.selectionAnchor, selectionFocus: this.selectionFocus };
+    }
+
+    /**
+     * Puts back a state from captureState.
+     * @param {Object} state - State.
+     * @returns {void}
+     */
+    restoreState(state) {
+        this.value = state.value;
+        this.cursorIndex = state.cursorIndex;
+        this.selectionAnchor = state.selectionAnchor;
+        this.selectionFocus = state.selectionFocus;
+        this.savedState = this.captureState();
+        this.lastEditKind = "";
+        this.pendingEdit = null;
+        this.restoringState = true;
+        try {
+            super.emitChange();
+        } finally {
+            this.restoringState = false;
+        }
+        this.scrollCursorIntoView();
+    }
+
+    // ---- Find and replace --------------------------------------------------
+
+    /**
+     * Selects the next match of a text, after the cursor. The search wraps at the end.
+     * @param {string} query - Text to find.
+     * @param {Object} [opts] - Optional behavior.
+     * @param {boolean} [opts.caseSensitive=false] - Match the case.
+     * @param {boolean} [opts.backwards=false] - Search before the cursor.
+     * @returns {boolean} True when a match was found.
+     */
+    find(query, opts = {}) {
+        if (!query) {
+            return false;
+        }
+        this.lastQuery = { query: String(query), caseSensitive: Boolean(opts.caseSensitive) };
+        const haystack = opts.caseSensitive ? this.value : this.value.toLowerCase();
+        const needle = opts.caseSensitive ? String(query) : String(query).toLowerCase();
+        const range = this.getSelectionRange();
+        let index;
+        if (opts.backwards) {
+            index = range.start > 0 ? haystack.lastIndexOf(needle, range.start - 1) : -1;
+            if (index < 0) index = haystack.lastIndexOf(needle);
+        } else {
+            index = haystack.indexOf(needle, range.end);
+            if (index < 0) index = haystack.indexOf(needle);
+        }
+        if (index < 0) {
+            return false;
+        }
+        this.setSelectionRange(index, index + needle.length);
+        return true;
+    }
+
+    /**
+     * Finds the next (or previous) match of the last find() text.
+     * @param {boolean} [backwards=false] - Search before the cursor.
+     * @returns {boolean} True when a match was found.
+     */
+    findNext(backwards = false) {
+        return this.lastQuery ? this.find(this.lastQuery.query, { caseSensitive: this.lastQuery.caseSensitive, backwards }) : false;
+    }
+
+    /**
+     * Replaces every match of a text. One undo step.
+     * @param {string} query - Text to find.
+     * @param {string} replacement - New text.
+     * @param {Object} [opts] - Optional behavior.
+     * @param {boolean} [opts.caseSensitive=false] - Match the case.
+     * @returns {number} Number of replaced matches.
+     */
+    replaceAll(query, replacement, opts = {}) {
+        if (!this.editable || !query) {
+            return 0;
+        }
+        const escaped = String(query).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const pattern = new RegExp(escaped, opts.caseSensitive ? "g" : "gi");
+        let count = 0;
+        const nextValue = this.value.replace(pattern, () => {
+            count += 1;
+            return String(replacement);
+        });
+        if (count) {
+            this.beginEdit("insert");
+            this.value = nextValue;
+            this.cursorIndex = Math.min(this.cursorIndex, this.value.length);
+            this.clearSelection();
+            this.emitChange();
+            this.scrollCursorIntoView();
+        }
+        return count;
+    }
+
+    // ---- Keyboard and pointer ----------------------------------------------
+
+    /**
+     * Handles browser keydown events. Adds Tab, Shift+Tab, Enter with indentation,
+     * Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z, Home and End of the line, Ctrl+Home, Ctrl+End,
+     * PageUp, PageDown, F3, and Shift+F3 to the DeckTextArea keys.
+     * @param {KeyboardEvent} event - Browser keyboard event.
+     * @returns {boolean} True when the event was consumed.
+     */
+    handleDomKeyDown(event) {
+        if (!this.focused) {
+            return false;
+        }
+
+        const modifier = event.ctrlKey || event.metaKey;
+        const lowerKey = (event.key || "").toLowerCase();
+
+        if (modifier && lowerKey === "z" && !event.shiftKey) return this.undo() || true;
+        if (modifier && (lowerKey === "y" || (lowerKey === "z" && event.shiftKey))) return this.redo() || true;
+        if (modifier && event.key === "Home") {
+            this.moveCursorToIndex(0, event.shiftKey);
+            return true;
+        }
+        if (modifier && event.key === "End") {
+            this.moveCursorToIndex(this.value.length, event.shiftKey);
+            return true;
+        }
+        if (event.key === "F3") {
+            this.findNext(event.shiftKey);
+            return true;
+        }
+        if (modifier || event.altKey) {
+            return super.handleDomKeyDown(event);
+        }
+
+        if (event.key === "PageUp" || event.key === "PageDown") {
+            this.movePage(event.key === "PageUp" ? -1 : 1, event.shiftKey);
+            return true;
+        }
+        if (event.key === "Home") {
+            this.moveCursorToIndex(this.getHomeIndex(), event.shiftKey);
+            return true;
+        }
+        if (event.key === "End") {
+            this.moveCursorToIndex(this.getLineEnd(this.cursorIndex), event.shiftKey);
+            return true;
+        }
+        if (this.editable && event.key === "Tab") {
+            this.indent(event.shiftKey);
+            return true;
+        }
+        if (this.editable && event.key === "Enter") {
+            this.insertNewLine();
+            return true;
+        }
+        return super.handleDomKeyDown(event);
+    }
+
+    /**
+     * Handles p5 key presses: Tab, Enter with indentation, Home, and End of the line.
+     * @param {string} pressedKey - p5 key value.
+     * @param {number} pressedKeyCode - p5 keyCode value.
+     * @returns {boolean} True when the key was consumed.
+     */
+    handleKeyPressed(pressedKey, pressedKeyCode) {
+        if (!this.focused) {
+            return false;
+        }
+        if (this.editable && pressedKeyCode === 9) {
+            this.indent(false);
+            return true;
+        }
+        if (this.editable && pressedKeyCode === 13) {
+            this.insertNewLine();
+            return true;
+        }
+        if (pressedKeyCode === 36) {
+            this.moveCursorToIndex(this.getHomeIndex(), false);
+            return true;
+        }
+        if (pressedKeyCode === 35) {
+            this.moveCursorToIndex(this.getLineEnd(this.cursorIndex), false);
+            return true;
+        }
+        return super.handleKeyPressed(pressedKey, pressedKeyCode);
+    }
+
+    /**
+     * Handles pointer presses. A gutter click calls onGutterClick. Ctrl+click on a word
+     * calls onWordClick.
+     * @param {number} mx - Pointer x coordinate.
+     * @param {number} my - Pointer y coordinate.
+     * @returns {boolean} True when the press was consumed.
+     */
+    handleMousePressed(mx, my) {
+        if (!this.contains(mx, my)) {
+            this.focused = false;
+            return false;
+        }
+
+        if (mx < this.x + this.getGutterWidth()) {
+            this.focused = true;
+            const row = Math.floor((my - this.y - this.padding) / this.lineHeight);
+            const line = this.scrollLine + row + 1;
+            if (row >= 0 && line <= this.getLineCount() && typeof this.onGutterClick === "function") {
+                this.onGutterClick(line);
+            }
+            return true;
+        }
+
+        if (this.isControlDown() && typeof this.onWordClick === "function") {
+            const info = this.getInfoAtPoint(mx, my);
+            if (info && info.word) {
+                this.focused = true;
+                this.onWordClick(info);
+                return true;
+            }
+        }
+
+        return super.handleMousePressed(mx, my);
+    }
+
+    /**
+     * Scrolls with the wheel. Shift+wheel, or a horizontal wheel, scrolls the columns.
+     * @param {WheelEvent|Object} event - p5/browser wheel event.
+     * @returns {false|undefined} False when consumed.
+     */
+    handleWheel(event) {
+        if (!this.contains(mouseX, mouseY)) return;
+        const deltaX = event.deltaX || 0;
+        const deltaY = event.deltaY !== undefined ? event.deltaY : (event.delta || 0);
+        if (event.shiftKey || Math.abs(deltaX) > Math.abs(deltaY)) {
+            const delta = event.shiftKey && !deltaX ? deltaY : deltaX;
+            this.scrollColumn = Math.max(0, this.scrollColumn + (delta > 0 ? 4 : -4));
+            this.constrainScrollColumn();
+        } else {
+            this.scrollLine += deltaY > 0 ? 3 : -3;
+            this.constrainScroll();
+        }
+        if (event.preventDefault) event.preventDefault();
+        return false;
+    }
+
+    /**
+     * Moves the cursor one page up or down.
+     * @param {number} direction - -1 for up, 1 for down.
+     * @param {boolean} extendSelection - Whether to extend the selection.
+     * @returns {void}
+     */
+    movePage(direction, extendSelection) {
+        const page = Math.max(1, this.getVisibleLineCount() - 1);
+        const position = this.getCursorPosition();
+        const target = this.getIndexFromPosition(position.line + direction * page, position.column);
+        this.scrollLine += direction * page;
+        this.constrainScroll();
+        this.moveCursorToIndex(target, extendSelection);
+    }
+
+    /**
+     * Returns the Home target: the first text column, or column 1 when the cursor is there.
+     * @returns {number} Text index.
+     */
+    getHomeIndex() {
+        const start = this.getLineStart(this.cursorIndex);
+        const indent = (this.value.slice(start, this.getLineEnd(this.cursorIndex)).match(/^ */) || [""])[0].length;
+        return this.cursorIndex === start + indent ? start : start + indent;
+    }
+
+    /**
+     * Returns the index of the start of the line that holds an index.
+     * @param {number} index - Text index.
+     * @returns {number} Line start index.
+     */
+    getLineStart(index) {
+        return index <= 0 ? 0 : this.value.lastIndexOf("\n", index - 1) + 1;
+    }
+
+    /**
+     * Returns the index of the end of the line that holds an index.
+     * @param {number} index - Text index.
+     * @returns {number} Line end index.
+     */
+    getLineEnd(index) {
+        const end = this.value.indexOf("\n", index);
+        return end < 0 ? this.value.length : end;
+    }
+
+    /**
+     * Reports whether Ctrl (or Cmd) is held.
+     * @returns {boolean} True when held.
+     */
+    isControlDown() {
+        return typeof keyIsDown === "function" && (keyIsDown(17) || keyIsDown(91) || keyIsDown(93));
+    }
+
+    // ---- Geometry ----------------------------------------------------------
+
+    /**
+     * Returns the width of one character.
+     * @returns {number} Pixels.
+     */
+    getCharWidth() {
+        if (!this.charWidthCache || this.charWidthCache.size !== this.textSizeValue || this.charWidthCache.font !== this.font) {
+            push();
+            textFont(this.font);
+            textSize(this.textSizeValue);
+            const widthValue = textWidth("0".repeat(10)) / 10;
+            pop();
+            this.charWidthCache = { size: this.textSizeValue, font: this.font, width: widthValue || this.textSizeValue * 0.6 };
+        }
+        return this.charWidthCache.width;
+    }
+
+    /**
+     * Returns the gutter width: marker lane, line numbers, and gutterText.
+     * @returns {number} Pixels.
+     */
+    getGutterWidth() {
+        const charWidth = this.getCharWidth();
+        let widthValue = 14;
+        if (this.lineNumbers) {
+            widthValue += Math.max(2, String(this.getLineCount()).length) * charWidth + 6;
+        }
+        if (this.gutterText && this.gutterTextWidth) {
+            widthValue += this.gutterTextWidth * charWidth + 8;
+        }
+        return Math.round(widthValue);
+    }
+
+    /**
+     * Returns the rectangle of the text lane (right of the gutter, left of the scrollbar).
+     * @returns {{x:number,y:number,w:number,h:number}} Text lane.
+     */
+    getTextLane() {
+        const gutter = this.getGutterWidth();
+        const x = this.x + gutter + 6;
+        return { x, y: this.y + this.padding, w: Math.max(10, this.x + this.w - 14 - x), h: this.h - this.padding * 2 };
+    }
+
+    /**
+     * Returns the number of visible columns.
+     * @returns {number} Columns.
+     */
+    getVisibleColumnCount() {
+        return Math.max(1, Math.floor(this.getTextLane().w / this.getCharWidth()));
+    }
+
+    /**
+     * Returns the text index closest to a canvas point.
+     * @param {number} mx - Pointer x coordinate.
+     * @param {number} my - Pointer y coordinate.
+     * @returns {number} Text index.
+     */
+    getIndexFromPoint(mx, my) {
+        const records = this.getDisplayLineRecords();
+        const row = Math.max(0, Math.floor((my - this.y - this.padding) / this.lineHeight));
+        const record = records[constrain(this.scrollLine + row, 0, records.length - 1)];
+        const column = Math.max(0, Math.round((mx - this.getTextLane().x) / this.getCharWidth()) + this.scrollColumn);
+        return record.start + Math.min(column, record.end - record.start);
+    }
+
+    /**
+     * Keeps the cursor visible, in lines and in columns.
+     * @returns {void}
+     */
+    scrollCursorIntoView() {
+        super.scrollCursorIntoView();
+        const column = this.cursorIndex - this.getLineStart(this.cursorIndex);
+        const visibleColumns = this.getVisibleColumnCount();
+        if (column < this.scrollColumn) {
+            this.scrollColumn = Math.max(0, column - 4);
+        } else if (column >= this.scrollColumn + visibleColumns) {
+            this.scrollColumn = column - visibleColumns + 4;
+        }
+        this.constrainScrollColumn();
+    }
+
+    /**
+     * Keeps the column scroll inside the longest line.
+     * @returns {void}
+     */
+    constrainScrollColumn() {
+        let longest = 0;
+        for (const record of this.getDisplayLineRecords()) {
+            longest = Math.max(longest, record.end - record.start);
+        }
+        this.scrollColumn = constrain(this.scrollColumn, 0, Math.max(0, longest + 1 - this.getVisibleColumnCount() + 4));
+    }
+
+    // ---- Drawing -----------------------------------------------------------
+
+    /**
+     * Returns the color runs of a line: the tokenizer runs, and text color in the gaps.
+     * @param {string} lineText - Line text.
+     * @returns {Array<{start:number,end:number,color:(string|number[])}>} Runs, by column from 0.
+     */
+    getLineRuns(lineText) {
+        if (!this.tokenize) {
+            return [{ start: 0, end: lineText.length, color: "text" }];
+        }
+        const cached = this.runCache.get(lineText);
+        if (cached) {
+            return cached;
+        }
+
+        const runs = [];
+        let column = 0;
+        const tokens = (this.tokenize(lineText) || [])
+            .filter((token) => token && token.end > token.start)
+            .sort((a, b) => a.start - b.start);
+        for (const token of tokens) {
+            const start = Math.max(column, token.start);
+            const end = Math.min(lineText.length, token.end);
+            if (end <= start) continue;
+            if (start > column) runs.push({ start: column, end: start, color: "text" });
+            runs.push({ start, end, color: token.color || "text" });
+            column = end;
+        }
+        if (column < lineText.length) runs.push({ start: column, end: lineText.length, color: "text" });
+
+        if (this.runCache.size > 4000) this.runCache.clear();
+        this.runCache.set(lineText, runs);
+        return runs;
+    }
+
+    /**
+     * Returns an [r, g, b] color for a theme color name or an [r, g, b] value.
+     * @param {string|number[]} colorValue - Color.
+     * @returns {number[]} RGB color.
+     */
+    resolveColor(colorValue) {
+        if (Array.isArray(colorValue)) return colorValue;
+        return (typeof UI !== "undefined" && UI[colorValue]) || UI.text;
+    }
+
+    /**
+     * Draws the code editor.
+     * @returns {void}
+     */
+    draw() {
+        const hovered = this.contains(mouseX, mouseY);
+        push();
+        stroke(this.focused ? color(UI.line[0], UI.line[1], UI.line[2]) : color(UI.muted[0], UI.muted[1], UI.muted[2], hovered ? 210 : 130));
+        fill(UI.field[0], UI.field[1], UI.field[2], 235);
+        rect(this.x, this.y, this.w, this.h, 5);
+
+        textFont(this.font);
+        textSize(this.textSizeValue);
+        textAlign(LEFT, TOP);
+        this.constrainScroll();
+
+        const records = this.getDisplayLineRecords();
+        const visibleCount = this.getVisibleLineCount();
+        const gutter = this.getGutterWidth();
+        const lane = this.getTextLane();
+        const charWidth = this.getCharWidth();
+        const cursorLine = this.getPositionFromIndex(this.cursorIndex).line;
+
+        noStroke();
+        fill(UI.panelAlt[0], UI.panelAlt[1], UI.panelAlt[2], 150);
+        rect(this.x + 1, this.y + 1, gutter, this.h - 2, 4, 0, 0, 4);
+
+        for (let row = 0; row < visibleCount; row += 1) {
+            const record = records[this.scrollLine + row];
+            if (!record) break;
+            const line = record.index + 1;
+            const rowY = this.y + this.padding + row * this.lineHeight;
+            const highlight = this.lineHighlights.get(line);
+            if (highlight) {
+                const rgb = this.resolveColor(highlight);
+                fill(rgb[0], rgb[1], rgb[2], 60);
+                rect(this.x + gutter + 1, rowY, this.w - gutter - 2, this.lineHeight);
+            } else if (this.focused && line === cursorLine && !this.hasSelection()) {
+                fill(UI.line[0], UI.line[1], UI.line[2], 18);
+                rect(this.x + gutter + 1, rowY, this.w - gutter - 2, this.lineHeight);
+            }
+            this.drawGutterRow(line, rowY, charWidth);
+        }
+
+        drawingContext.save();
+        drawingContext.beginPath();
+        drawingContext.rect(lane.x - 2, this.y + 1, lane.w + 4, this.h - 2);
+        drawingContext.clip();
+        this.drawSelection();
+        for (let row = 0; row < visibleCount; row += 1) {
+            const record = records[this.scrollLine + row];
+            if (!record) break;
+            this.drawLineText(this.value.slice(record.start, record.end), lane.x, this.y + this.padding + row * this.lineHeight, charWidth);
+        }
+        if (this.editable && this.focused && frameCount % 60 < 32) {
+            this.drawCursor();
+        }
+        drawingContext.restore();
+
+        if (records.length > visibleCount) {
+            this.drawScrollbar(records.length, visibleCount);
+        }
+        if (!this.value && this.placeholder) {
+            fill(UI.muted[0], UI.muted[1], UI.muted[2]);
+            text(this.placeholder, lane.x, this.y + this.padding);
+        }
+        if (this.label) {
+            fill(UI.muted[0], UI.muted[1], UI.muted[2]);
+            textFont("sans-serif");
+            textSize(10);
+            textAlign(CENTER, CENTER);
+            text(this.label, this.x + this.w / 2, this.y + this.h + 13);
+        }
+        pop();
+        this.drawHoverText();
+    }
+
+    /**
+     * Draws the gutter of one line: marker, line number, and gutterText.
+     * @param {number} line - Line, from 1.
+     * @param {number} rowY - Row top.
+     * @param {number} charWidth - Character width.
+     * @returns {void}
+     */
+    drawGutterRow(line, rowY, charWidth) {
+        const marker = this.lineMarkers.get(line);
+        if (marker) {
+            const rgb = this.resolveColor(marker);
+            fill(rgb[0], rgb[1], rgb[2]);
+            circle(this.x + 8, rowY + this.lineHeight / 2, Math.min(8, this.lineHeight - 4));
+        }
+        let left = this.x + 14;
+        if (this.lineNumbers) {
+            const digits = Math.max(2, String(this.getLineCount()).length);
+            fill(UI.muted[0], UI.muted[1], UI.muted[2]);
+            text(String(line).padStart(digits, " "), left, rowY + 1);
+            left += digits * charWidth + 6;
+        }
+        if (this.gutterText && this.gutterTextWidth) {
+            const extra = String(this.gutterText(line) || "").slice(0, this.gutterTextWidth);
+            fill(UI.amber[0], UI.amber[1], UI.amber[2]);
+            text(extra, left, rowY + 1);
+        }
+    }
+
+    /**
+     * Draws the visible columns of one line in its colors.
+     * @param {string} lineText - Line text.
+     * @param {number} left - Text lane left.
+     * @param {number} rowY - Row top.
+     * @param {number} charWidth - Character width.
+     * @returns {void}
+     */
+    drawLineText(lineText, left, rowY, charWidth) {
+        const first = this.scrollColumn;
+        const last = first + this.getVisibleColumnCount() + 1;
+        for (const run of this.getLineRuns(lineText)) {
+            const start = Math.max(run.start, first);
+            const end = Math.min(run.end, last);
+            if (end <= start) continue;
+            const rgb = this.resolveColor(run.color);
+            fill(rgb[0], rgb[1], rgb[2]);
+            text(lineText.slice(start, end), left + (start - first) * charWidth, rowY + 1);
+        }
+    }
+
+    /**
+     * Draws the selection, by columns.
+     * @returns {void}
+     */
+    drawSelection() {
+        if (!this.hasSelection()) {
+            return;
+        }
+        const range = this.getSelectionRange();
+        const records = this.getDisplayLineRecords();
+        const visibleCount = this.getVisibleLineCount();
+        const lane = this.getTextLane();
+        const charWidth = this.getCharWidth();
+        noStroke();
+        fill(UI.line[0], UI.line[1], UI.line[2], 62);
+        for (let row = 0; row < visibleCount; row += 1) {
+            const record = records[this.scrollLine + row];
+            if (!record) break;
+            const start = Math.max(range.start, record.start);
+            const end = Math.min(range.end, record.end);
+            const throughBreak = range.end > record.end && range.start <= record.end;
+            if (end < start || (end === start && !throughBreak)) continue;
+            const x1 = lane.x + (start - record.start - this.scrollColumn) * charWidth;
+            const widthValue = (end - start) * charWidth + (throughBreak ? charWidth / 2 : 0);
+            rect(x1, this.y + this.padding + row * this.lineHeight, Math.max(2, widthValue), this.lineHeight, 2);
+        }
+    }
+
+    /**
+     * Draws the insertion cursor.
+     * @returns {void}
+     */
+    drawCursor() {
+        const position = this.getCursorPosition();
+        const row = position.line - 1 - this.scrollLine;
+        if (row < 0 || row >= this.getVisibleLineCount()) {
+            return;
+        }
+        const cursorX = this.getTextLane().x + (position.column - 1 - this.scrollColumn) * this.getCharWidth();
+        const cursorY = this.y + this.padding + row * this.lineHeight;
+        stroke(UI.text[0], UI.text[1], UI.text[2]);
+        line(cursorX, cursorY + 1, cursorX, cursorY + this.lineHeight - 1);
+        noStroke();
+    }
+
+    /**
+     * Draws the hoverText tooltip for the word under the pointer.
+     * @returns {void}
+     */
+    drawHoverText() {
+        if (typeof this.hoverText !== "function" || this.isSelecting || typeof window.DeckTooltip !== "function") {
+            return;
+        }
+        const info = this.contains(mouseX, mouseY) ? this.getInfoAtPoint(mouseX, mouseY) : null;
+        if (!info || !info.word) {
+            this.hoverKey = "";
+            if (this.hoverTooltip) this.hoverTooltip.wasHovering = false;
+            return;
+        }
+        if (!this.hoverTooltip) {
+            this.hoverTooltip = new window.DeckTooltip("", { delayMs: 350, maxWidth: 260 });
+        }
+        const key = info.word.start + ":" + info.word.word;
+        if (key !== this.hoverKey) {
+            this.hoverKey = key;
+            this.hoverTooltip.textValue = String(this.hoverText(info.word) || "");
+            this.hoverTooltip.wasHovering = false;
+        }
+        const lane = this.getTextLane();
+        const charWidth = this.getCharWidth();
+        const row = info.line - 1 - this.scrollLine;
+        this.hoverTooltip.drawFor({
+            x: lane.x + (info.word.column - 1 - this.scrollColumn) * charWidth,
+            y: this.y + this.padding + row * this.lineHeight,
+            w: info.word.word.length * charWidth,
+            h: this.lineHeight
+        });
+    }
+}
+
+window.DeckCodeEditor = DeckCodeEditor;
+
+
 // ---- lib/widgets/deck_number_input.js ----
 /**
  * Numeric input with decrement/increment steppers.
@@ -10478,6 +11719,50 @@ function registerCoreDeckWidgets() {
         generateConstructor(item, helpers) {
             const props = helpers.getItemProps(item);
             return [`        this.${item.name} = new window.DeckTextArea(0, 0, ${item.w}, ${item.h}, ${helpers.jsString(props.value)}, { placeholder: ${helpers.jsString(props.placeholder)}, editable: ${helpers.parseBoolean(props.editable)}, onChange: (value) => this.${helpers.handlerName(item.name, "Event")}(value) });`];
+        },
+        generateMousePressed(item) {
+            return [`        if (this.${item.name}.handleMousePressed(mx, my)) return true;`];
+        },
+        generateMouseDragged(item) {
+            return [`        if (this.${item.name}.handleMouseDragged(mx, my)) return true;`];
+        },
+        generateMouseReleased(item) {
+            return [`        this.${item.name}.handleMouseReleased();`];
+        },
+        generateWheel(item) {
+            return [`        if (this.${item.name}.handleWheel(event) === false) return false;`];
+        },
+        generateKeyPressed(item) {
+            return [`        if (this.${item.name}.handleKeyPressed(key, keyCode)) return true;`];
+        },
+        generateDomKeyDown(item) {
+            return [`        if (this.${item.name}.handleDomKeyDown(event)) return true;`];
+        },
+        generatePasteText(item) {
+            return [`        if (this.${item.name}.handlePasteText(text)) return true;`];
+        }
+    });
+
+    DeckRegistry.registerWidget("codeEditor", {
+        order: 92,
+        label: "Code Editor",
+        tooltip: "Code editor: monospace lines that do not wrap, line numbers, Tab indentation, undo and redo.",
+        defaultSize: { w: 320, h: 160 },
+        defaultProps: { value: "; Code\nSTART   LDA #1\n        RTS", editable: "true", lineNumbers: "true" },
+        propertyFields: ["value", "editable", "lineNumbers"],
+        usesSizeMutation: true,
+        createPreview(item, helpers) {
+            const props = helpers.getItemProps(item);
+            return new window.DeckCodeEditor(item.x, item.y, item.w, item.h, props.value, { editable: false, lineNumbers: helpers.parseBoolean(props.lineNumbers) });
+        },
+        createPalettePreview(bounds) {
+            const x = bounds.x + 10;
+            const centerY = bounds.y + bounds.h / 2;
+            return new window.DeckCodeEditor(x, centerY - 16, bounds.w - 20, 32, "1 LDA\n2 RTS", { editable: false, lineNumbers: false, textSize: 9, lineHeight: 11, padding: 5 });
+        },
+        generateConstructor(item, helpers) {
+            const props = helpers.getItemProps(item);
+            return [`        this.${item.name} = new window.DeckCodeEditor(0, 0, ${item.w}, ${item.h}, ${helpers.jsString(props.value)}, { editable: ${helpers.parseBoolean(props.editable)}, lineNumbers: ${helpers.parseBoolean(props.lineNumbers)}, onChange: (value) => this.${helpers.handlerName(item.name, "Event")}(value) });`];
         },
         generateMousePressed(item) {
             return [`        if (this.${item.name}.handleMousePressed(mx, my)) return true;`];

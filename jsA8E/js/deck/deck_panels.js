@@ -1002,7 +1002,15 @@
   }
 
   // -------------------------------------------------------------------
-  // ASSEMBLER: source on H:, assemble to XEX, run from D1:.
+  // ASSEMBLER: source on H:, assemble to XEX, run from D1:. The editor is a Neon Deck
+  // DeckCodeEditor: 6502 colors (the runs of A8EAssemblerCore.tokenizeLine, as in
+  // classic.html), the lines of the errors, breakpoints in the gutter, and a listing
+  // column (address and bytes of each line).
+  //
+  // The gutter shows the last assembly. After an edit the source does not match it: the
+  // markers and the listing go away until the next ASSEMBLE. A breakpoint belongs to a
+  // source line: the next assembly finds the same line text (the nearest one, so lines
+  // added or removed above it do not matter) and moves the breakpoint to its new address.
 
   const SAMPLE_SOURCE = [
     "; Neon Deck sample: cycles the background color.",
@@ -1014,20 +1022,88 @@
     "",
   ].join("\n");
 
+  // Theme colors of the token kinds.
+  const ASM_COLORS = {
+    comment: "muted", string: "amber", number: "amber", label: "pink",
+    mnemonic: "line", directive: "pink", register: "line",
+  };
+  const ASM_LISTING_CHARS = 13; // "2000 A9 01 8D": the address and the first 3 bytes.
+  const ASM_LOGGED_ERRORS = 20;
+
+  function tokenizeAsm(line) {
+    const core = window.A8EAssemblerCore;
+    if (!core || typeof core.tokenizeLine !== "function") return [];
+    return core.tokenizeLine(line).map(function (run) {
+      return { start: run.start, end: run.end, color: ASM_COLORS[run.kind] || "text" };
+    });
+  }
+
+  function hex8(value) {
+    return (value & 0xff).toString(16).toUpperCase().padStart(2, "0");
+  }
+
+  // The value of a number literal ($hex, %binary, 0x hex, decimal), or null.
+  function asmNumberValue(word) {
+    let match = /^\$([0-9A-F]+)$/i.exec(word) || /^0X([0-9A-F]+)$/i.exec(word);
+    if (match) return parseInt(match[1], 16);
+    match = /^%([01]+)$/.exec(word);
+    if (match) return parseInt(match[1], 2);
+    return /^\d+$/.test(word) ? parseInt(word, 10) : null;
+  }
+
+  // The line (from 1) of newLines with the text of oldLines[line - 1], nearest to line; 0
+  // when there is none.
+  function findSameLine(oldLines, newLines, line) {
+    const text = oldLines[line - 1];
+    for (let distance = 0; distance < newLines.length; distance += 1) {
+      if (newLines[line - 1 + distance] === text) return line + distance;
+      if (distance && newLines[line - 1 - distance] === text) return line - distance;
+    }
+    return 0;
+  }
+
   class AssemblerPanel extends ControlPanel {
     constructor() {
       super();
       this.nameInput = this.add(new window.DeckTextInput(0, 0, 140, 22, "SOURCE.ASM", { placeholder: "NAME.ASM", maxLength: 32 }));
-      this.editor = this.add(new window.DeckTextArea(0, 0, 200, 100, SAMPLE_SOURCE, {
-        editable: true,
+      this.findInput = this.add(new window.DeckTextInput(0, 0, 90, 22, "", {
+        placeholder: "FIND",
+        maxLength: 40,
+        onSubmit: (value) => this.find(value),
+      }));
+      this.built = null;
+      this.errors = [];
+      this.errorIndex = 0;
+      this.listing = false;
+      this.debugLine = 0;
+      this.debugPc = -1;
+      this.editor = this.add(new window.DeckCodeEditor(0, 0, 200, 100, SAMPLE_SOURCE, {
         textSize: 11,
         lineHeight: 14,
+        tabStops: [9, 17],
         maxLength: 200000,
+        tokenize: tokenizeAsm,
+        gutterText: (line) => this.listingText(line),
+        hoverText: (word) => this.hoverText(word.word),
+        onGutterClick: (line) => this.toggleBreakpoint(line),
+        onWordClick: (info) => this.goToLabel(info.word.word),
       }));
       this.tools = [
         this.add(button("LOAD", { w: 44, tooltip: "Load the named file from H:", onClick: () => this.loadSource(this.nameInput.getValue()) })),
         this.add(button("ASSEMBLE", { w: 70, onClick: () => this.build(false) })),
         this.add(button("RUN", { w: 44, accent: "pink", tooltip: "Save, assemble, and run from D1:", onClick: () => this.build(true) })),
+        this.add(button("LIST", {
+          w: 40,
+          tooltip: "Show the address and the bytes of each line (after ASSEMBLE)",
+          isActive: () => this.listing,
+          onClick: () => this.setListing(!this.listing),
+        })),
+        this.add(button("ERR >", {
+          w: 46,
+          tooltip: "Go to the next error",
+          isDisabled: () => !this.errors.length,
+          onClick: () => this.showError(this.errorIndex + 1),
+        })),
       ];
       this.status = "";
     }
@@ -1044,26 +1120,216 @@
       }
       this.nameInput.setValue(name);
       this.editor.setValue(textValue, { emitChange: false });
+      this.editor.goToLine(1);
+      this.built = null;
+      this.setErrors([]);
+      this.updateEditorMarks();
       M.log("ASM", "Loaded H:" + name);
     }
 
     build(runAfter) {
       const result = M.assemble(this.editor.getValue(), this.nameInput.getValue(), runAfter);
       if (!result) return;
-      this.status = result.ok
-        ? "OK " + result.bytes.length + " bytes"
-        : "ERROR " + result.error;
+      if (!result.ok) {
+        this.setErrors(result.errors || [{ lineNo: null, message: result.error }]);
+        this.updateEditorMarks();
+        return;
+      }
+      this.moveBreakpoints(result);
+      this.built = {
+        lines: this.editor.getValue().split("\n"),
+        value: this.editor.getValue(),
+        lineAddressMap: result.lineAddressMap || {},
+        addressLineMap: result.addressLineMap || {},
+        lineBytesMap: result.lineBytesMap || {},
+        symbols: result.symbols || {},
+      };
+      this.setErrors([]);
+      this.status = "OK " + result.bytes.length + " bytes";
+      this.updateEditorMarks();
+    }
+
+    // The errors of the last assembly: their lines are highlighted, the first one is
+    // shown, and the DATA FEED lists them.
+    setErrors(errors) {
+      this.errors = errors.map(function (entry) {
+        return { lineNo: entry && entry.lineNo > 0 ? entry.lineNo : 0, message: String((entry && entry.message) || entry || "") };
+      });
+      this.errorIndex = 0;
+      if (!this.errors.length) {
+        this.status = "";
+        return;
+      }
+      if (this.errors.length > 1) {
+        for (const entry of this.errors.slice(0, ASM_LOGGED_ERRORS)) M.log("ASM", entry.message, "error");
+        if (this.errors.length > ASM_LOGGED_ERRORS) {
+          M.log("ASM", "... " + (this.errors.length - ASM_LOGGED_ERRORS) + " more errors", "error");
+        }
+      }
+      this.showError(0);
+    }
+
+    showError(index) {
+      if (!this.errors.length) return;
+      this.errorIndex = index % this.errors.length;
+      const entry = this.errors[this.errorIndex];
+      const count = this.errors.length > 1 ? " (" + (this.errorIndex + 1) + "/" + this.errors.length + ")" : "";
+      this.status = "ERROR " + entry.message + count;
+      if (entry.lineNo) this.editor.goToLine(entry.lineNo);
+    }
+
+    isBuildCurrent() {
+      return !!this.built && this.built.value === this.editor.getValue();
+    }
+
+    listingText(line) {
+      if (!this.isBuildCurrent()) return "";
+      const address = this.built.lineAddressMap[line];
+      if (address === undefined) return "";
+      const bytes = (this.built.lineBytesMap[line] || []).slice(0, 3).map(hex8).join(" ");
+      return M.hex16(address) + " " + bytes;
+    }
+
+    setListing(on) {
+      this.listing = on;
+      this.editor.gutterTextWidth = on ? ASM_LISTING_CHARS : 0;
+      if (on && !this.isBuildCurrent()) M.log("ASM", "The listing shows after ASSEMBLE", "info");
+    }
+
+    toggleBreakpoint(line) {
+      if (!this.isBuildCurrent()) {
+        M.log("ASM", this.built ? "The source changed: ASSEMBLE again to set a breakpoint" : "ASSEMBLE first to set a breakpoint", "warning");
+        return;
+      }
+      const address = this.built.lineAddressMap[line];
+      if (address === undefined) {
+        M.log("ASM", "Line " + line + " has no code", "warning");
+        return;
+      }
+      const list = M.state.breakpoints;
+      if (list.indexOf(address) >= 0) {
+        M.setBreakpoints(list.filter(function (a) { return a !== address; }));
+        M.log("DEBUG", "Breakpoint $" + M.hex16(address) + " removed (line " + line + ")");
+      } else {
+        M.setBreakpoints(list.concat([address]));
+        M.log("DEBUG", "Breakpoint $" + M.hex16(address) + " (line " + line + ")");
+      }
+    }
+
+    // A breakpoint on a line of the last assembly goes to the new address of the same line
+    // text, or away when that line is gone or has no code now. Other breakpoints (set by
+    // address in DEBUGGER) stay.
+    moveBreakpoints(result) {
+      if (!this.built) return;
+      const newLines = this.editor.getValue().split("\n");
+      const newAddresses = result.lineAddressMap || {};
+      const next = [];
+      for (const address of M.state.breakpoints) {
+        const line = this.built.addressLineMap[address];
+        if (line === undefined) {
+          next.push(address);
+          continue;
+        }
+        const moved = findSameLine(this.built.lines, newLines, line);
+        if (moved && newAddresses[moved] !== undefined) next.push(newAddresses[moved]);
+        else M.log("DEBUG", "Breakpoint $" + M.hex16(address) + " removed: its line changed", "warning");
+      }
+      const same = next.length === M.state.breakpoints.length &&
+        next.every(function (a, i) { return a === M.state.breakpoints[i]; });
+      if (!same) M.setBreakpoints(next);
+    }
+
+    hoverText(word) {
+      const upper = word.toUpperCase();
+      const symbols = this.built ? this.built.symbols : {};
+      if (Object.prototype.hasOwnProperty.call(symbols, upper)) {
+        const value = symbols[upper];
+        return upper + " = $" + (value > 0xff ? M.hex16(value) : hex8(value)) + " (" + value + ")";
+      }
+      const value = asmNumberValue(word);
+      if (value === null || value > 0xffffff) return "";
+      return "$" + value.toString(16).toUpperCase() + " = " + value + " = %" + value.toString(2);
+    }
+
+    // Ctrl+click on a word: goes to the line where the label is defined (a label in
+    // column 1, or a word with a colon).
+    goToLabel(word) {
+      const wanted = word.replace(/:$/, "").toUpperCase();
+      const count = this.editor.getLineCount();
+      for (let line = 1; line <= count; line += 1) {
+        const text = this.editor.getLineText(line);
+        const match = /^([A-Za-z_.@][\w.@]*):?(?=\s|=|$)/.exec(text) || /^\s*([A-Za-z_.@][\w.@]*):/.exec(text);
+        if (match && match[1].toUpperCase() === wanted) {
+          this.editor.goToLine(line);
+          return;
+        }
+      }
+      M.log("ASM", "No label " + wanted + " in this source", "info");
+    }
+
+    find(query) {
+      if (!query) return;
+      if (!this.editor.find(query)) M.log("ASM", "Not found: " + query, "info");
+    }
+
+    // Ctrl+F in the editor goes to the FIND field (with the selected word). Enter in the
+    // field finds the next match; F3 in the editor does the same.
+    handleDomKeyDown(event) {
+      const modifier = event.ctrlKey || event.metaKey;
+      if (modifier && (event.key || "").toLowerCase() === "f" && (this.editor.focused || this.findInput.focused)) {
+        const selected = this.editor.getSelectedText();
+        if (selected && selected.indexOf("\n") < 0) this.findInput.setValue(selected);
+        this.editor.focused = false;
+        this.findInput.focused = true;
+        return true;
+      }
+      return super.handleDomKeyDown(event);
+    }
+
+    // The gutter follows the last assembly and the machine: breakpoint markers, the
+    // error lines, and the line of the PC while the machine is paused.
+    updateEditorMarks() {
+      const editor = this.editor;
+      const current = this.isBuildCurrent();
+      editor.clearLineMarkers();
+      editor.clearLineHighlights();
+      for (const entry of this.errors) {
+        if (entry.lineNo) editor.setLineHighlight(entry.lineNo, "pink");
+      }
+      if (!current) {
+        this.debugPc = -1;
+        return;
+      }
+      for (const address of M.state.breakpoints) {
+        const line = this.built.addressLineMap[address];
+        if (line !== undefined) editor.setLineMarker(line, "pink");
+      }
+      const debugState = M.state.debugState;
+      const paused = !!M.state.app && !M.state.app.isRunning();
+      const line = paused && debugState ? this.built.addressLineMap[debugState.pc] : undefined;
+      if (line === undefined) {
+        this.debugPc = -1;
+        return;
+      }
+      editor.setLineHighlight(line, "line");
+      if (debugState.pc !== this.debugPc) {
+        this.debugPc = debugState.pc;
+        editor.goToLine(line);
+      }
     }
 
     layout() {
       this.nameInput.moveTo(this.x, this.y);
-      W.flowButtons(this.tools, this.x + 150, this.y, this.w - 150, 6);
-      this.editor.moveTo(this.x, this.y + 30);
+      const toolsBottom = W.flowButtons(this.tools, this.x + 150, this.y, this.w - 150 - 96, 6);
+      this.findInput.moveTo(this.x + this.w - 90, this.y);
+      const top = Math.max(this.y + 24, toolsBottom) + 6;
+      this.editor.moveTo(this.x, top);
       this.editor.w = this.w;
-      this.editor.h = Math.max(60, this.h - 48);
+      this.editor.h = Math.max(60, this.y + this.h - 18 - top);
     }
 
     drawContent() {
+      this.updateEditorMarks();
       drawText(this.status, this.x, this.y + this.h - 12, {
         color: this.status.startsWith("ERROR") ? "pink" : "muted",
         maxW: this.w,

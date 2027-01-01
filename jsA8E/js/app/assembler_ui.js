@@ -14,28 +14,6 @@
   ].join("\n");
 
   const AssemblerCore = window.A8EAssemblerCore || null;
-  const MNEMONIC_KEYWORDS = new Set(
-    AssemblerCore && Array.isArray(AssemblerCore.mnemonicKeywords)
-      ? AssemblerCore.mnemonicKeywords
-      : [],
-  );
-  const DIRECTIVE_KEYWORDS = new Set(
-    AssemblerCore && Array.isArray(AssemblerCore.directiveKeywords)
-      ? AssemblerCore.directiveKeywords
-      : [
-        "ORG",
-        "RUN",
-        "DS",
-        "BYTE",
-        "DB",
-        "WORD",
-        "DW",
-        "TEXT",
-        "EQU",
-        "SET",
-      ],
-  );
-  const REGISTER_TOKENS = new Set(["A", "X", "Y"]);
 
   function isSourceFileName(name) {
     if (!name) return false;
@@ -52,153 +30,26 @@
       .replace(/>/g, "&gt;");
   }
 
-  function splitCommentParts(line) {
-    let inQuote = "";
-    for (let i = 0; i < line.length; i++) {
-      const ch = line[i];
-      if (inQuote) {
-        if (ch === "\\") {
-          i++;
-          continue;
-        }
-        if (ch === inQuote) inQuote = "";
-        continue;
-      }
-      if (ch === "'" || ch === "\"") {
-        inQuote = ch;
-        continue;
-      }
-      if (ch === ";") {
-        return {
-          code: line.substring(0, i),
-          comment: line.substring(i),
-        };
-      }
-    }
-    return {
-      code: line,
-      comment: "",
-    };
-  }
-
-  function wrapHighlightToken(cssClass, text) {
-    return "<span class=\"" + cssClass + "\">" + escapeHtml(text) + "</span>";
-  }
-
-  function isIdentStart(ch) {
-    return /[A-Za-z_.@]/.test(ch);
-  }
-
-  function isIdentChar(ch) {
-    return /[A-Za-z0-9_.@]/.test(ch);
-  }
-
-  function classifyHighlightWord(word) {
-    if (!word.length) return "";
-    if (word[0] === ".") return "asm-tok-directive";
-
-    const upper = word.toUpperCase();
-    if (MNEMONIC_KEYWORDS.has(upper)) return "asm-tok-mnemonic";
-    if (DIRECTIVE_KEYWORDS.has(upper)) return "asm-tok-directive";
-    if (REGISTER_TOKENS.has(upper)) return "asm-tok-register";
-    return "";
-  }
-
-  function highlightCodeFragment(code) {
+  // Colors come from the runs of A8EAssemblerCore.tokenizeLine (the deck uses the same runs).
+  function highlightLine(line) {
+    const runs = AssemblerCore && typeof AssemblerCore.tokenizeLine === "function"
+      ? AssemblerCore.tokenizeLine(line)
+      : [];
     let out = "";
-    let i = 0;
-    while (i < code.length) {
-      const ch = code[i];
-
-      if (ch === " " || ch === "\t") {
-        const start = i;
-        while (i < code.length && (code[i] === " " || code[i] === "\t")) i++;
-        out += escapeHtml(code.substring(start, i));
-        continue;
-      }
-
-      if (ch === "'" || ch === "\"") {
-        const quote = ch;
-        const start = i;
-        i++;
-        while (i < code.length) {
-          const c = code[i];
-          i++;
-          if (c === "\\") {
-            if (i < code.length) i++;
-            continue;
-          }
-          if (c === quote) break;
-        }
-        out += wrapHighlightToken("asm-tok-string", code.substring(start, i));
-        continue;
-      }
-
-      if (ch === "$") {
-        const start = i;
-        i++;
-        while (i < code.length && /[0-9a-fA-F]/.test(code[i])) i++;
-        out += wrapHighlightToken("asm-tok-number", code.substring(start, i));
-        continue;
-      }
-
-      if (ch === "%") {
-        const start = i;
-        i++;
-        while (i < code.length && /[01]/.test(code[i])) i++;
-        out += wrapHighlightToken("asm-tok-number", code.substring(start, i));
-        continue;
-      }
-
-      if (ch >= "0" && ch <= "9") {
-        const start = i;
-        if (
-          ch === "0" &&
-          i + 1 < code.length &&
-          (code[i + 1] === "x" || code[i + 1] === "X")
-        ) {
-          i += 2;
-          while (i < code.length && /[0-9a-fA-F]/.test(code[i])) i++;
-        } else {
-          i++;
-          while (i < code.length && /[0-9]/.test(code[i])) i++;
-        }
-        out += wrapHighlightToken("asm-tok-number", code.substring(start, i));
-        continue;
-      }
-
-      if (isIdentStart(ch)) {
-        const start = i;
-        i++;
-        while (i < code.length && isIdentChar(code[i])) i++;
-        const word = code.substring(start, i);
-        if (i < code.length && code[i] === ":") {
-          out += wrapHighlightToken("asm-tok-label", word);
-          out += ":";
-          i++;
-          continue;
-        }
-        const tokenClass = classifyHighlightWord(word);
-        if (tokenClass) out += wrapHighlightToken(tokenClass, word);
-        else out += escapeHtml(word);
-        continue;
-      }
-
-      out += escapeHtml(ch);
-      i++;
+    let column = 0;
+    for (const run of runs) {
+      out += escapeHtml(line.substring(column, run.start));
+      out += "<span class=\"asm-tok-" + run.kind + "\">" + escapeHtml(line.substring(run.start, run.end)) + "</span>";
+      column = run.end;
     }
-    return out;
+    return out + escapeHtml(line.substring(column));
   }
 
   function highlightAssemblerSource(sourceText) {
     const lines = String(sourceText || "").replace(/\r\n?/g, "\n").split("\n");
     let out = "";
     for (let i = 0; i < lines.length; i++) {
-      const parts = splitCommentParts(lines[i]);
-      out += highlightCodeFragment(parts.code);
-      if (parts.comment.length) {
-        out += wrapHighlightToken("asm-tok-comment", parts.comment);
-      }
+      out += highlightLine(lines[i]);
       if (i + 1 < lines.length) out += "\n";
     }
     if (!out.length) return " ";

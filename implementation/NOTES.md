@@ -1,5 +1,51 @@
 # NOTES.md
 
+- 2027-01-01: feature, the deck ASSEMBLER editor. Request (user): improve the
+  assembler editor; first make a code editor in Neon Deck, then use it here.
+  Before, the panel was a plain `DeckTextArea` (one color, lines that wrap,
+  no line numbers, errors only as a status line, no undo).
+  - Neon Deck: `DeckCodeEditor` (`neon-deck-starter` commit `f5da3d5`).
+    `jsA8E/js/external/neon-deck/neon-deck.js` is the new bundle (only
+    additions). See `implementation/neon_deck.md`, section 1.
+  - Colors: `A8EAssemblerCore.tokenizeLine(line)` (`js/core/assembler_core.js`)
+    gives the runs (comment, string, number, label, mnemonic, directive,
+    register). The classic editor (`js/app/assembler_ui.js`) now makes its
+    HTML from the same runs; its old highlighter was removed. Checked: the
+    classic HTML is the same as before for the 111 source files of the
+    repository and some edge lines (14079 lines, 0 differences).
+  - Deck panel (`js/deck/deck_panels.js`, `AssemblerPanel`):
+    - an error line has a band, the cursor goes to the first error, ERR > goes
+      to the next one, the DATA FEED lists them when there are several;
+    - LIST shows the address and the first 3 bytes of each line;
+    - a click in the gutter sets or removes a breakpoint at the address of the
+      line (`M.setBreakpoints`, the same list as DEBUGGER); the dots show the
+      breakpoints of the last assembly;
+    - while the machine is paused, the line of the PC has a band;
+    - the pointer on a label shows its value, on a number its hex, decimal,
+      and binary values; Ctrl+click on a label goes to its line;
+    - Ctrl+F goes to the FIND field, Enter finds, F3 finds again;
+    - Tab goes to column 9, then 17; Shift+Tab, Enter with indentation,
+      Ctrl+Z, Ctrl+Y.
+  - Design: the gutter shows the last assembly. After an edit, the dots and
+    the listing go away until the next ASSEMBLE, and a click in the gutter asks
+    for ASSEMBLE. A breakpoint belongs to the text of its line: the next
+    ASSEMBLE finds the nearest line with the same text and moves the
+    breakpoint to its new address (lines added above do not move it to
+    another instruction). A breakpoint set by address in DEBUGGER stays.
+  - Tests: `jsA8E/tests/assembler_tokenize.test.js` (new, in
+    `npm run test:automation`), `jsA8E/tests/deck_assembler_editor.test.js`
+    (new, Chrome, in `npm run test:deck`). With the old panel the Chrome
+    test fails ("e.getLineHighlights is not a function"); with breakpoints
+    moved by line number it fails at the moved breakpoint.
+  - Docs: `implementation/Asembler_editor_manual.md`, "The ASSEMBLER panel
+    of the deck".
+  - Results (Chrome and Node 22 in WSL): `npm run test:deck`, the 13 deck
+    tests passed; the `test:automation` chain, 76 tests, exit 0 (8 of them
+    skip parts that need the Atari ROMs, as before).
+  - Not verified: the current-line band with a running program that stops at
+    a breakpoint (the test server has no ROMs; the test sets the PC of a
+    paused machine); the hover tooltip by eye; Firefox.
+
 - 2026-12-31: change, no `standby.xex` at start. Request (user): remove the
   load of `standby.xex`. It was an old start screen for an empty D1:, and
   it is in the way when you only want to start into BASIC.
