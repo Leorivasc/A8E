@@ -64,7 +64,9 @@ commit `f6636b5` (`DeckAppConfig.panelHeaderStyle`, `"band"` or `"tab"`;
 window (`NOTES.md`, entry of 2026-12-20). Since 2026-12-30 it also has the
 layout that follows the window (`fitPanels`, `fitLayout()`,
 `NeonDeck.isLayoutFitted()`; `NOTES.md`, entry of 2026-12-30), built from the
-`neon-deck-starter` commit `4795963`.
+`neon-deck-starter` commit `4795963`. Since 2027-01-01 it also has
+`DeckCodeEditor` (the editor of the ASSEMBLER panel; `NOTES.md`, entry of
+2027-01-01), built from the `neon-deck-starter` commit `f5da3d5`.
 
 ## 2. Design rules
 
@@ -153,7 +155,7 @@ opaque frame (see 4.4).
 | `media` | `MediaPanel` | OS ROM, BASIC ROM, boot disk, D1-D8. |
 | `library` | `LibraryPanel` | Disk library: folders, cut/paste, trash, ATR inspector, export/import. |
 | `hostfs` | `HostFsPanel` | H: files. |
-| `assembler` | `AssemblerPanel` | Assembler editor (sources on H:). |
+| `assembler` | `AssemblerPanel` | Assembler editor (sources on H:): a `DeckCodeEditor` with 6502 colors, error lines, gutter breakpoints, LIST, FIND. |
 | `debugger` | `DebuggerPanel` | Registers, step, breakpoints. |
 | `snapshots` | `SnapshotPanel` | Quick save/load. |
 | `printer` | `PrinterPanel` | P: model and paper. |

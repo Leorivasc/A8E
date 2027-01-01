@@ -49,6 +49,48 @@ The editor toolbar contains these controls:
 
 The handle below the editor can be dragged to change its height.
 
+### The ASSEMBLER panel of the deck
+
+The deck (`index.html`, the main view) has the same assembler in its
+**ASSEMBLER** panel. Open it with the **ASSEMBLER** button of the PANELS panel.
+
+- **Name field**: the name of the source on `H:`. The initial value is
+  `SOURCE.ASM`.
+- **LOAD**: reads the named file from `H:` into the editor.
+- **ASSEMBLE**: saves the source to `H:`, assembles it, and writes the
+  `.XEX` file to `H:`.
+- **RUN**: does the same as **ASSEMBLE**, then loads the `.XEX` into `D1:`
+  and starts the Atari.
+- **LIST**: shows the address and the first bytes of each line in the gutter.
+  The listing shows after a successful **ASSEMBLE**.
+- **ERR >**: goes to the next error of the last assembly.
+- **FIND field**: type a text and press Enter to find the next match. Press
+  Ctrl+F in the editor to go to this field (the selected text goes into it).
+  Press F3 in the editor to find the next match again.
+
+The editor colors the source as the classic view does: instructions,
+directives, labels with a colon, numbers, strings, and comments.
+
+- **Gutter**: the line numbers. Click the gutter beside an instruction to set
+  a breakpoint (a dot), and click it again to remove it. The **DEBUGGER**
+  panel shows the breakpoints and has **PAUSE**, **STEP**, and **OVER**.
+- **Errors**: after a failed assembly, the error lines have a colored band,
+  the cursor goes to the first error, and the line under the editor shows the
+  message. With more than one error, the DATA FEED lists them.
+- **Current line**: while the Atari is paused, the line of the program
+  counter has a colored band.
+- **Pointer**: hold the pointer on a label to see its value, or on a number
+  to see it in hexadecimal, decimal, and binary. Ctrl+click on a label to go
+  to the line where it is defined.
+- **Keys**: Tab goes to column 9, then to column 17 (label, instruction, and
+  operand columns). Shift+Tab moves the selected lines to the left. Enter
+  keeps the indentation of the line. Ctrl+Z undoes, Ctrl+Y redoes.
+
+The gutter shows the last assembly. After you change the source, the
+breakpoint dots and the listing go away until the next **ASSEMBLE**. A
+breakpoint stays with the text of its line: if you add or remove lines above
+it, the next **ASSEMBLE** moves it to the new address of that line.
+
 ## 4. Basic workflow
 
 ### Creating a new program
