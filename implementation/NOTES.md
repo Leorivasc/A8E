@@ -1,5 +1,69 @@
 # NOTES.md
 
+- 2026-12-31: change, no `standby.xex` at start. Request (user): remove the
+  load of `standby.xex`. It was an old start screen for an empty D1:, and
+  it is in the way when you only want to start into BASIC.
+  - Before: `initializeStartupMedia` (`js/app/ui.js` and
+    `js/deck/deck_machine.js`) waited for the library restore and, with D1:
+    empty, downloaded `assets/standby.xex`, mounted it and restarted the
+    machine. This also caused the race of the rename entry below.
+  - Now: it waits for the library restore and, when an OS ROM was loaded,
+    restarts the machine: from the restored D1: disk, or into BASIC with D1:
+    empty, as the real machine. Removed: `loadStandbyXex` and
+    `hasPrimaryDriveMedia` in both views. The README files say the same.
+  - Kept: `assets/standby.asm` and `assets/standby.xex`, with their tests
+    (`startup_standby.test.js`, `memory_xex_preflight_bank_switch.test.js`).
+    No code loads them now.
+  - Test: `jsA8E/tests/deck_startup_media.test.js` (new, Chrome, in
+    `npm run test:deck`): with an empty library, D1: stays empty and no
+    `standby.xex` is downloaded, in the deck (worker and main thread) and
+    in classic.html. With the old code it fails ("standby.xex was
+    downloaded: 1 !== 0"). `deck_library_rename.test.js` no longer waits
+    for a startup disk in D1:.
+  - Not verified: the start into BASIC itself (the test server has no ROMs).
+
+- 2026-12-31: feature, rename a disk of the library. Report (user): after
+  import and export with duplicate disks, there is no way to rename a disk in
+  the library (only folders). Plan agreed with the user, for the four
+  projects (A8E, pce_ST, pce_MAC, v86_PC).
+  - Core: `renameFile(id, name)` in `js/core/disk_library.js`. The name is
+    normalized; the extension stays (a name without one gets the old one, a
+    name with another supported extension, such as `.XEX` for an ATR, is
+    refused). A name that another disk of the same folder has is refused,
+    case-insensitive (`disk_library_duplicate`). `metaModified` is set, so
+    remote sync carries the rename (`applyMetadata` already takes renames).
+    A mounted disk stays in its drive; for an ATR the runtime name follows.
+  - Worker: `diskLibraryRenameFile` in `emulator_worker.js`, and
+    `renameFile` in `js/core/app_proxy.js` (API parity: 37 methods).
+  - Deck: RENAME renames the selected disk, or else the selected folder, to
+    the NAME field (the field was "FOLDER NAME"). The DATA FEED logs
+    "Renamed X to Y". MEDIA shows the new name: `driveLabel` in
+    `deck_machine.js` finds the drive's disk by its library id (a converted
+    XEX shows its `.ATR` name).
+  - Classic view: a pen button on each disk row (`prompt` for the name).
+    The action column was 112px with a cell of `width: 11em` (132px), so a
+    sixth button (the history button) already went to a second line. Now the
+    column is 176px, the buttons do not wrap, and the list minimum width is
+    576px (was 512px). Measured in Chrome: six buttons on one line, row 26px
+    (with the pen and the old CSS: two lines, row 47px).
+  - Tests: `disk_library.test.js` (rename, mounted disk, extension,
+    duplicate, blank name, unknown id, manifest), `app_proxy_library_export.test.js`
+    (the request), new `deck_library_rename.test.js` (Chrome, in
+    `npm run test:deck`: RENAME on the canvas with the worker and on the main
+    thread, the disk stays in D1:, a taken name is refused, then the pen in
+    classic.html). With the old `deck_panels.js` the new test fails: "timed
+    out waiting for worker: the new name".
+  - Results (Chrome and Node 22 in WSL): `npm run test:deck`, the 11 deck
+    tests passed; the Node library tests above passed.
+  - Found: a startup race. `initializeStartupMedia` checked for media in D1:
+    after the library restore, then downloaded `standby.xex` and mounted it.
+    A disk that the user mounted in D1: during that download was replaced, and
+    the library showed it as not mounted. Removed with the standby start (see
+    the next entry).
+  - Not verified: Firefox and the desktop app (the test uses the same
+    main-thread path with `?a8e_no_worker=1`); a rename carried by remote
+    sync to a second machine.
+
 - 2026-12-30: bug, the deck's library EXPORT downloaded a 9-byte `.a8e` file
   with the text "undefined". Report (user): "export full library" gives one
   `.a8e` file that holds "undefined".

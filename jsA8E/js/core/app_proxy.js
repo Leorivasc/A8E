@@ -58,6 +58,7 @@
     diskLibraryApplyMetadata: 30000,
     diskLibraryCancel: 5000,
     diskLibraryRenameFolder: 15000,
+    diskLibraryRenameFile: 15000,
     diskLibrarySelectRevision: 15000,
     diskLibraryVerify: 30000,
     diskLibraryStorageEstimate: 15000,
@@ -1132,6 +1133,13 @@
       });
     }
 
+    function renameFile(id, name) {
+      return sendRequest("diskLibraryRenameFile", {
+        id: String(id || ""),
+        name: String(name || ""),
+      });
+    }
+
     function selectRevision(id, revisionId) {
       return sendRequest("diskLibrarySelectRevision", {
         id: String(id || ""),
@@ -1363,6 +1371,7 @@
         dropTombstones: dropTombstones,
         applyMetadata: applyMetadata,
         renameFolder: renameFolder,
+        renameFile: renameFile,
         listRevisions: listRevisions,
         selectRevision: selectRevision,
         verifyFile: verifyFile,
