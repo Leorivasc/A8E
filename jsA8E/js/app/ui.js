@@ -533,7 +533,6 @@
     let romNoticeReady = false;
     let romNoticeDismissed = false;
     let primaryDriveQueue = Promise.resolve();
-    let standbyXexPromise = null;
     const useWorkerApp = window.A8EApp &&
       ((typeof window.A8EApp.shouldUseWorker === "function" &&
         window.A8EApp.shouldUseWorker({
@@ -3180,30 +3179,6 @@
       });
     }
 
-    function hasPrimaryDriveMedia() {
-      if (app.hasMountedDiskForDeviceSlot(0)) return true;
-      const library =
-        typeof app.getDiskLibrary === "function" ? app.getDiskLibrary() : null;
-      return !!(
-        library &&
-        typeof library.listFiles === "function" &&
-        library.listFiles().some(function (file) {
-          return (file.mountedSlot | 0) === 0;
-        })
-      );
-    }
-
-    function loadStandbyXex() {
-      if (!standbyXexPromise) {
-        const url = new URL("assets/standby.xex", document.baseURI).toString();
-        standbyXexPromise = window.A8EUtil.fetchOptional(url).then(function (bytes) {
-          if (!bytes) throw new Error("Built-in startup XEX could not be loaded");
-          return bytes;
-        });
-      }
-      return standbyXexPromise;
-    }
-
     function restartPrimaryDrive() {
       if (!app.isReady()) return Promise.resolve();
       const wasRunning = app.isRunning();
@@ -3215,18 +3190,13 @@
       });
     }
 
+    // Waits until the library has put its D1: disk back. With bootMountedMedia (an OS ROM
+    // was loaded) the machine then starts: from the D1: disk, or into BASIC when D1: is empty.
     function initializeStartupMedia(bootMountedMedia) {
       return queuePrimaryDriveOperation(function () {
         return waitForDiskLibraryRestore().then(function () {
-          if (hasPrimaryDriveMedia()) return false;
-          return loadStandbyXex().then(function (bytes) {
-            return mountDiskToDrive(bytes, "standby.xex").then(function () {
-              return true;
-            });
-          });
-        }).then(function (standbyMounted) {
           updateStatus();
-          if (app.isReady() && (bootMountedMedia || standbyMounted)) {
+          if (app.isReady() && bootMountedMedia) {
             return restartPrimaryDrive();
           }
         });
@@ -3590,7 +3560,7 @@
 
     applyLayoutScheme(layoutSchemePreference);
     initializeStartupMedia(false).catch(function (err) {
-      console.error("Startup fallback disk could not be mounted:", err);
+      console.error("Startup media could not be restored:", err);
     });
   }
 

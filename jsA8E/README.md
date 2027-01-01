@@ -172,13 +172,14 @@ Behavior:
   - `.zip` archives are scanned for the first `.atr` (preferred) or `.xex` entry and loaded directly.
   - `.xex` files are converted in-memory to an ATR-compatible boot stream using the same XEX boot loader logic as the native path.
   - Headerless, standard-geometry sector dumps described by AHRM Appendix B are accepted and normalized internally as ATR media; ambiguous raw-image sizes are rejected.
-- When D1 is empty at startup, the browser mounts and starts the built-in
-  `standby.xex`, which displays disk-loading instructions through its own
-  ANTIC display list. Loading a disk through **Open Disk** restarts into it.
+- When D1 is empty at startup, the machine starts into Atari BASIC, as the
+  real machine does; the library puts back the disk that was in D1 before,
+  and the machine boots from it.
+  Loading a disk through **Open Disk** restarts into it.
   The Disk Library status confirms each mount action without prompting for a
   reset. Drive changes take effect without restarting, so the running program
   can request another side; use **Full Reset** when you want to boot from the
-  current D1 image. Standby auto-start waits until the Atari OS ROM is loaded.
+  current D1 image. The start waits until the Atari OS ROM is loaded.
 
 ## Full Library
 

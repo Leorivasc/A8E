@@ -163,6 +163,30 @@ async function main() {
   assert.equal(purgedOld, 2);
   assert.equal(library.listTrash().length, 0);
   await library.deleteFolder(folder.id);
+  // renameFile: the extension stays, a name without it gets the old one, a name another
+  // disk of the folder has (any case) is refused, metaModified moves (remote sync), and a
+  // mounted disk stays in its drive.
+  const renameA = await library.addFile("RENAME-A.ATR", new Uint8Array([7]));
+  const renameB = await library.addFile("RENAME-B.ATR", new Uint8Array([8]));
+  await library.mountFile(renameA.id, 0);
+  const unmountedBefore = unmounted.length;
+  const renamed = await library.renameFile(renameA.id, "  Renamed.ATR  ");
+  assert.equal(renamed.name, "Renamed.ATR");
+  assert.equal(renamed.mountedSlot, 0, "the disk stays mounted");
+  assert.equal(unmounted.length, unmountedBefore, "no unmount");
+  assert.equal((await library.renameFile(renameA.id, "No extension")).name, "No extension.ATR");
+  await assert.rejects(library.renameFile(renameA.id, "rename-b.atr"), /already exists/);
+  await assert.rejects(library.renameFile(renameA.id, "   "), /Invalid disk name/);
+  await assert.rejects(library.renameFile("no-such-id", "X.ATR"), /not found/);
+  await assert.rejects(library.renameFile(renameA.id, "OTHER.XEX"), /must keep the \.atr extension/);
+  assert.equal(library.listFiles().find(function (f) { return f.id === renameA.id; }).name, "No extension.ATR");
+  const renameExport = await library.inspectPackage((await library.exportPackage({})).buffer);
+  const renameRecord = renameExport.manifest.library.find(function (e) { return e.id === renameA.id; });
+  assert.equal(renameRecord.name, "No extension.ATR");
+  assert.ok(Date.parse(renameRecord.metaModifiedAt) > 0, "metaModifiedAt for remote sync");
+  await library.unmountFile(renameA.id);
+  await library.deleteFile(renameA.id);
+  await library.deleteFile(renameB.id);
   console.log("disk_library.test.js passed");
 }
 

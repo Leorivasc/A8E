@@ -66,7 +66,6 @@
   let romLibrary = null;
   let romLibraryReady = Promise.resolve();
   let primaryDriveQueue = Promise.resolve();
-  let standbyXexPromise = null;
   let logSink = null;
   const logQueue = [];
 
@@ -530,12 +529,6 @@
     });
   }
 
-  function hasPrimaryDriveMedia() {
-    if (state.app.hasMountedDiskForDeviceSlot(0)) return true;
-    const library = getLibrary();
-    return !!(library && library.listFiles().some(function (f) { return (f.mountedSlot | 0) === 0; }));
-  }
-
   function mountToSlot(buffer, name, slot) {
     const app = state.app;
     if (typeof app.loadDiskToDeviceSlotDetailed === "function") {
@@ -554,28 +547,12 @@
     }).then(focusScreen);
   }
 
-  function loadStandbyXex() {
-    if (!standbyXexPromise) {
-      const url = new URL("assets/standby.xex", document.baseURI).toString();
-      standbyXexPromise = Util.fetchOptional(url).then(function (bytes) {
-        if (!bytes) throw new Error("Built-in startup XEX could not be loaded");
-        return bytes;
-      });
-    }
-    return standbyXexPromise;
-  }
-
+  // Waits until the library has put its D1: disk back. With bootMountedMedia (an OS ROM was
+  // loaded) the machine then starts: from the D1: disk, or into BASIC when D1: is empty.
   function initializeStartupMedia(bootMountedMedia) {
     return queuePrimaryDrive(function () {
       return waitForLibraryRestore().then(function () {
-        if (hasPrimaryDriveMedia()) return false;
-        return loadStandbyXex().then(function (bytes) {
-          return mountToSlot(bytes, "standby.xex", 0).then(function () { return true; });
-        });
-      }).then(function (standbyMounted) {
-        if (state.app.isReady() && (bootMountedMedia || standbyMounted)) {
-          return restartMachine();
-        }
+        if (state.app.isReady() && bootMountedMedia) return restartMachine();
       });
     });
   }
@@ -749,12 +726,28 @@
     log("MEDIA", "Unmounted D" + (slot + 1) + ":");
   }
 
+  // The name a drive shows: the library name of its disk (the libraryId of the image in
+  // the drive), so a renamed disk shows its new name (the emulator keeps the name it got
+  // at the mount). A converted XEX runs as an ATR, as at the mount. A disk from outside
+  // the library keeps the emulator's name.
+  function driveLabel(info) {
+    if (!info) return "";
+    const library = getLibrary();
+    const file = info.libraryId && library && typeof library.listFiles === "function"
+      ? library.listFiles().find(function (f) { return f.id === info.libraryId; })
+      : null;
+    if (!file) return info.name ? String(info.name) : "";
+    if (!file.converted) return file.name;
+    const dot = file.name.lastIndexOf(".");
+    return (dot > 0 ? file.name.substring(0, dot) : file.name) + ".ATR";
+  }
+
   function refreshDriveNames() {
     const app = state.app;
     if (!app || typeof app.getMountedDiskForDeviceSlot !== "function") return;
     for (let slot = 0; slot < DRIVE_COUNT; slot++) {
       Promise.resolve(app.getMountedDiskForDeviceSlot(slot)).then(function (info) {
-        state.driveNames[slot] = info && info.name ? String(info.name) : "";
+        state.driveNames[slot] = driveLabel(info);
       }).catch(function () {
         state.driveNames[slot] = "";
       });
@@ -1239,8 +1232,8 @@
     });
   }
 
-  // Folders and trash. The proxy library has no renameFolder, so the
-  // panel asks canRenameLibraryFolder() before it offers RENAME.
+  // Folders, renames and trash. The panel asks canRenameLibraryFolder() before it
+  // offers RENAME for a folder: a library without renameFolder cannot do it.
 
   function libraryCall(method) {
     const library = getLibrary();
@@ -1272,6 +1265,15 @@
 
   function renameLibraryFolder(folder, name) {
     return libraryAction(libraryCall("renameFolder", folder.id, name), "Renamed folder to " + name);
+  }
+
+  // The library can add the extension, so the message uses the name it gives back.
+  function renameLibraryFile(info, name) {
+    const pending = libraryCall("renameFile", info.id, name);
+    if (pending === null) return libraryAction(null);
+    return libraryAction(Promise.resolve(pending).then(function (result) {
+      log("LIBRARY", "Renamed " + info.name + " to " + (result && result.name ? result.name : String(name).trim()));
+    }));
   }
 
   function deleteLibraryFolder(folder) {
@@ -1594,6 +1596,7 @@
     canRenameLibraryFolder: canRenameLibraryFolder,
     createLibraryFolder: createLibraryFolder,
     renameLibraryFolder: renameLibraryFolder,
+    renameLibraryFile: renameLibraryFile,
     deleteLibraryFolder: deleteLibraryFolder,
     moveLibraryFile: moveLibraryFile,
     listLibraryTrash: listLibraryTrash,

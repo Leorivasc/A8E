@@ -79,6 +79,7 @@ async function main() {
         return;
       }
       if (message.cmd === "diskLibraryRenameFolder" ||
+          message.cmd === "diskLibraryRenameFile" ||
           message.cmd === "diskLibrarySelectRevision" ||
           message.cmd === "diskLibraryVerify" ||
           message.cmd === "diskLibraryStorageEstimate" ||
@@ -196,6 +197,8 @@ async function main() {
   assert.equal(revisions[0].id, "r1");
   assert.equal(app.diskLibrary.listRevisions("missing").length, 0);
   assert.equal((await app.diskLibrary.renameFolder("f", "New")).payload.name, "New");
+  const renamedFile = await app.diskLibrary.renameFile("disk-1", "NEW.ATR");
+  assert.deepEqual([renamedFile.cmd, renamedFile.payload.id, renamedFile.payload.name], ["diskLibraryRenameFile", "disk-1", "NEW.ATR"]);
   assert.equal((await app.diskLibrary.selectRevision("disk1", "r1")).payload.revisionId, "r1");
   assert.equal((await app.diskLibrary.verifyFile("disk1")).cmd, "diskLibraryVerify");
   assert.equal((await app.diskLibrary.getStorageEstimate()).cmd, "diskLibraryStorageEstimate");

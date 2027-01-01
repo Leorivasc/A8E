@@ -593,7 +593,7 @@
       this.slotSelect = this.add(new window.DeckSelect(0, 0, 54, 22,
         Array.from({ length: M.DRIVE_COUNT }, function (_, i) { return { label: "D" + (i + 1) + ":", value: i }; }),
         0, {}));
-      this.nameInput = this.add(new window.DeckTextInput(0, 0, 110, 22, "", { placeholder: "FOLDER NAME", maxLength: 40 }));
+      this.nameInput = this.add(new window.DeckTextInput(0, 0, 110, 22, "", { placeholder: "NAME", maxLength: 40 }));
       const file = () => this.selectedOf("file");
       const folder = () => this.selectedOf("folder");
       const name = () => String(this.nameInput.getValue() || "").trim();
@@ -636,12 +636,14 @@
             this.nameInput.setValue("");
           },
         })),
+        // RENAME gives the selected disk or folder (one row is selected) the NAME field.
         this.add(button("RENAME", {
           w: 54,
-          tooltip: "Rename the selected folder",
-          isDisabled: function () { return !folder() || !name() || !M.canRenameLibraryFolder(); },
+          tooltip: "Rename the selected disk or folder to the NAME field",
+          isDisabled: function () { return !name() || !(file() || (folder() && M.canRenameLibraryFolder())); },
           onClick: () => {
-            M.renameLibraryFolder(folder(), name());
+            if (file()) M.renameLibraryFile(file(), name());
+            else M.renameLibraryFolder(folder(), name());
             this.nameInput.setValue("");
           },
         })),

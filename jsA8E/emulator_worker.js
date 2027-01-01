@@ -1094,6 +1094,12 @@
         postDiskLibrarySnapshot();
         return result;
       }
+      case "diskLibraryRenameFile": {
+        const library = requireDiskLibrary();
+        const result = await library.renameFile(data.id || "", data.name || "");
+        postDiskLibrarySnapshot();
+        return result;
+      }
       case "diskLibrarySelectRevision": {
         const library = requireDiskLibrary();
         const result = await library.selectRevision(data.id || "", data.revisionId || "");
